@@ -474,7 +474,7 @@ ALL_TEST_GATES := check-symbols check-layering check-aliasing check-oracle-exclu
 	check-generated-header-deps \
 	check-java-syntax-diff check-java-match-diff check-java-search-diff check-java-replace-diff check-java-split-diff \
 	check-oracle-env check-unicode-agreement check-scan-portable test-asan \
-	check-programs check-layout-page check-work-packages check-citations
+	check-programs check-layout-page check-work-packages check-citations check-sanitizer-build
 TEST_GATES ?= $(ALL_TEST_GATES)
 
 # What a gate that IS a python3 script does when there is no python3.
@@ -916,7 +916,7 @@ $(APP_DIR)/tools/%$(EXE_EXTENSION): tools/jsonschema/%.c \
 .PHONY: check-oracle-soak
 .PHONY: check-oracle-dotnet check-oracle-dotnet-driver check-oracle-dotnet-probe check-dotnet-syntax-diff check-dotnet-match-diff check-dotnet-replace-diff check-dotnet-split-diff check-dotnet-flags-diff check-dotnet-search-diff check-dotnet-coverage check-dotnet-names-diff check-dotnet-wtf8-diff
 .PHONY: check-oracle-java check-java-jdk-corpus check-java-syntax-diff check-java-match-diff check-java-search-diff check-java-replace-diff check-java-split-diff check-oracle-java-properties
-.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate \
+.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
 	check-programs \
 	check-oracle-properties check-oracle-numeric-properties \
 	check-oracle-folds \
@@ -2786,6 +2786,23 @@ $(foreach pair,$(TEST_PAIRS),\
 	$(eval $(call asan-test-executable-rule,$(word 1,$(subst |, ,$(pair))),$(word 2,$(subst |, ,$(pair))))))
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
+
+# The ASan+UBSan tree is built with its own flags (-O1 and the
+# instrumentation), and with -Werror a warning that only those flags raise
+# fails test-asan while `make test` passes; that went unseen until someone ran
+# test-asan, because nothing else built the tree. test-asan is in ALL_TEST_GATES
+# too, so this gate repeats its build; it is what still holds when a run drops
+# test-asan from TEST_GATES (a machine without the ASan runtime). It builds every
+# ASan+UBSan test program, the sanitized library objects, the test objects and
+# the links, without running them: running is test-asan's job. Linux only,
+# where the sanitizer is part of the toolchain.
+check-sanitizer-build: ## Fail if the ASan+UBSan test programs stop building
+ifeq ($(OS_NAME), Linux)
+check-sanitizer-build: $(ASAN_TEST_EXECUTABLES)
+	@printf 'The ASan+UBSan test programs build.\n'
+else
+	@printf 'check-sanitizer-build: skipped (Linux only)\n'
+endif
 
 # ASan insists on being the first library loaded. A desktop session that sets
 # LD_PRELOAD for its own reasons (libgtk3-nocsd, for instance) puts something
