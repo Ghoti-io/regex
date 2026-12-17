@@ -381,6 +381,18 @@ ever sees records.
 A failure prints the record verbatim, the engine, the expected and actual
 spans, and both dump outputs.
 
+### The ECMAScript gap cases
+
+[ecmascript-audit.md](ecmascript-audit.md) lists where the ECMAScript front
+end falls short of what a JavaScript engine needs, and each entry is an
+expected failure: `tests/unit/test_ecmascript_gaps.cpp`, with the cases that
+are a pattern and a subject in `tests/data/ecmascript_gaps/gaps.tsv`. It is
+kept apart from `known-gaps.txt` because these differences cannot all be
+written as vectors: the required offsets may be in UTF-16 units, and some are
+about the API. A case that starts giving the required answer fails, and so
+does one that gives a third answer. `make check-oracle-ecmascript-gaps` asks
+V8, JavaScriptCore and SpiderMonkey for every row's required answer.
+
 ## 5. The semantic probe suite
 
 The cases that discriminate the profile values in [dialects.md](dialects.md)

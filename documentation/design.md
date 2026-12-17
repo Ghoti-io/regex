@@ -113,7 +113,9 @@ record when one of them is wanted.
   are byte offsets. ECMAScript's `lastIndex` and the `d` flag's indices are
   UTF-16 code-unit offsets; that is a documented deviation, and a caller who
   needs them converts. Lone surrogates, which a JavaScript string can hold,
-  cannot occur in UTF-8 and so cannot be matched; also documented.
+  cannot occur in UTF-8; `GRX_OPT_WTF8` admits them with `u` or `v` only.
+  [ecmascript-audit.md](ecmascript-audit.md) lists what this costs a
+  JavaScript engine.
 - **Locale-dependent behaviour.** Nothing consults `LC_*`. POSIX collating
   elements (`[[.ch.]]`) and equivalence classes (`[[=a=]]`) are accepted only
   for single characters. Every dialect's "current locale" is Unicode.

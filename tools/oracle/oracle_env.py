@@ -113,6 +113,9 @@ PROBE = {
              " libjavascriptcoregtk-bin"],
             "JavaScriptCore (WebKitGTK ", None),
     "perl": (["perl", "-e", "print \"perl $^V\\n\""], "perl v", None),
+    # SpiderMonkey's image carries a script that names the engine and asks the
+    # shell for its version.
+    "spidermonkey": (["engine-version"], "SpiderMonkey ", None),
     # V8's version, not node's, because the reference here is the regular
     # expression engine rather than the runtime around it - and because the
     # tier-up defect node_runner.py works around is V8 12.4.254.21's, not

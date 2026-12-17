@@ -916,7 +916,7 @@ $(APP_DIR)/tools/%$(EXE_EXTENSION): tools/jsonschema/%.c \
 .PHONY: check-oracle-soak
 .PHONY: check-oracle-dotnet check-oracle-dotnet-driver check-oracle-dotnet-probe check-dotnet-syntax-diff check-dotnet-match-diff check-dotnet-replace-diff check-dotnet-split-diff check-dotnet-flags-diff check-dotnet-search-diff check-dotnet-coverage check-dotnet-names-diff check-dotnet-wtf8-diff
 .PHONY: check-oracle-java check-java-jdk-corpus check-java-syntax-diff check-java-match-diff check-java-search-diff check-java-replace-diff check-java-split-diff check-oracle-java-properties
-.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
+.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
 	check-programs \
 	check-oracle-properties check-oracle-numeric-properties \
 	check-oracle-folds \
@@ -1154,7 +1154,7 @@ oracle-clean:
 	printf "same bytes. Rebuild what this removed with \"make oracle-images\".\n"
 
 check-oracles: ## Run every differential check against the reference implementation
-check-oracles: check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-properties \
+check-oracles: check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-properties \
 	check-oracle-numeric-properties check-oracle-string-properties \
 	check-oracle-folds \
 	check-vim-widths check-vim-classes check-vim-sets \
@@ -1246,6 +1246,13 @@ check-oracle-soak: $(TOOLS)
 			"$(SOAK_SEEDS)"; \
 	fi; \
 	exit $$status
+
+check-oracle-ecmascript-gaps: ## Ask V8, JavaScriptCore and SpiderMonkey for every gap row's required answer
+# Needs no build: it reads tests/data/ecmascript_gaps/gaps.tsv and asks the
+# references. testEcmascript_gaps, in `make test`, is the half that asks this
+# library.
+check-oracle-ecmascript-gaps:
+	$(call run-oracle,node$(comma)jsc$(comma)spidermonkey,python3 tools/oracle/ecmascript_gap_diff.py)
 
 check-oracle-properties: ## Compare every Unicode property table against the reference
 check-oracle-properties: $(TOOLS)

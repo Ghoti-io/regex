@@ -46,6 +46,7 @@ tests/data/vectors_selftest/  Fixtures the runner is pointed at to prove it
                           can fail a record at all
 tests/data/redos/         Patterns that must stay bounded; see testing.md
 tests/data/probe/         What each reference implementation answered
+tests/data/ecmascript_gaps/  Expected failures from the ECMAScript audit
 tools/check_*             The structural gates, one file per check; the
                           Makefile's check-* targets run these
 tools/coverage.sh         The gcov summary behind `make coverage`, which

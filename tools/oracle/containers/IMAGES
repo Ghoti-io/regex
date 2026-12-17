@@ -446,3 +446,5 @@ java27	docker.io/library/eclipse-temurin:27-jdk@sha256:b7b0b087469d150264d36ef6d
 # `--network none` with four lines about api.nuget.org. tools/oracle/
 # dotnet_runner.py has the measurement and the reason.
 dotnet	mcr.microsoft.com/dotnet/sdk:10.0@sha256:3a48280a9a7c6276c3eeaba1efa6a08820f18c84fb9e6274c187719ecfaf9fbc	.NET 10.0.13, SDK 10.0.402	The .NET dialect: Regex, its split, its replacement template and its group renumbering
+
+spidermonkey	localhost/ghoti-regex-oracle-spidermonkey:158.0.1	JavaScript-C158.0.1	The ECMAScript gap rows, through tools/oracle/ecmascript_gap_diff.py; its matcher is V8's irregexp

@@ -2443,12 +2443,13 @@ is the four-byte scalar, and the dialect then gives node's own answers. It is
 off by default and requires `GRX_OPT_UTF`, so it is reachable only where
 ECMAScript itself counts code points. The deviation that remains is the
 *interior* of a pair, below, which no encoding this library will accept has a
-position for.
+position for. [ecmascript-audit.md](ecmascript-audit.md) lists
+every difference a JavaScript engine would see.
 
-- A zero-width assertion can match *between* the halves of a surrogate pair
-  in ECMAScript, including under `u`: `/\B/u` against `"0"` + an emoji + `"B"`
-  reports index 2. UTF-8 has no such position, so this library reports the
-  next match instead. The conformance harness skips these rather than
+- V8 and JavaScriptCore let a zero-width assertion match *between* the halves
+  of a surrogate pair even under `u`: `/\B/u` against `"0"` + an emoji + `"B"`
+  reports index 2. Under `u` ECMA-262's input is code points, so the text has
+  no such position, and SpiderMonkey and this library report none. The conformance harness skips these rather than
   counting them, and says how many it skipped. In a global *replace* the
   difference is a replacement this library does not write, and the witness
   for it can disappear: `tools/oracle/replace_diff.py` recognises the

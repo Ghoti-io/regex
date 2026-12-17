@@ -1,0 +1,78 @@
+# Known differences between this library's ECMAScript front end and ECMA-262,
+# 17th edition, one row per case. documentation/ecmascript-audit.md describes
+# each id.
+#
+# This file is a gate in both directions. tests/unit/test_ecmascript_gaps.cpp
+# fails when a row's answer becomes the required one ("the gap is fixed: move
+# the case to an ordinary test and delete the row") and when it becomes any
+# other answer than the one recorded here. tools/oracle/ecmascript_gap_diff.py
+# asks V8, JavaScriptCore and SpiderMonkey for every row's required answer.
+#
+# Tab-separated: id, mode (match, or all for every match of a global search),
+# option (wtf8 adds GRX_OPT_WTF8), flags, pattern, subject, required (one or
+# more answers separated by " | "), unit of the required offsets (bytes of the
+# WTF-8 subject, or UTF-16 units), today's answer in bytes, engines that do not
+# give the required answer. <U+XXXX> is one code point; a surrogate is allowed.
+
+# ES-01: without u or v a character is a UTF-16 code unit (22.2.7.2 step 7).
+ES-01	match	-	-	^.$	<U+1F600>	nomatch	bytes	0-4	-
+ES-01	match	-	-	^..$	<U+1F600>	0-4	bytes	nomatch	-
+ES-01	match	-	-	^[^a]$	<U+1F600>	nomatch	bytes	0-4	-
+ES-01	match	-	-	^\S{2}$	<U+1F600>	0-4	bytes	nomatch	-
+
+# ES-02: a surrogate pair written as two escapes is two units without u.
+ES-02	match	-	-	^\uD83D\uDE00$	<U+1F600>	0-4	bytes	nomatch	-
+ES-02	match	-	-	^[\uD83D\uDE00]{2}$	<U+1F600>	0-4	bytes	nomatch	-
+
+# ES-03: without u the pattern source is code units too.
+ES-03	match	-	-	^<U+1F600>+	<U+1F600><U+1F600>	0-4	bytes	0-8	-
+ES-03	match	-	-	^<U+1F600>{2}	<U+1F600><U+1F600>	nomatch	bytes	0-8	-
+ES-03	match	-	-	^[<U+1F600>]$	<U+1F600>	nomatch	bytes	0-4	-
+
+# ES-04: a lone surrogate cannot be given without u, in subject or pattern.
+ES-04	match	-	-	a.b	a<U+D800>b	0-5	bytes	search:invalid	-
+ES-04	match	wtf8	-	a.b	a<U+D800>b	0-5	bytes	compile:invalid	-
+ES-04	match	-	-	<U+D800>	x	nomatch	bytes	compile:syntax	-
+
+# ES-05: without u or v an empty match advances by one code unit (22.2.7.3).
+
+# Offsets are code units: the middle position has no byte offset.
+ES-05	all	-	-	(?:)	<U+1F600>	0-0;1-1;2-2	units	0-0;4-4	-
+
+# ES-06: every offset is in UTF-16 code units (22.2.7.2).
+ES-06	match	-	-	b	<U+00E9>b	1-2	units	2-3	-
+ES-06	match	-	-	b	<U+1F600>b	2-3	units	4-5	-
+ES-06	match	-	u	b	<U+00E9>b	1-2	units	2-3	-
+
+# ES-07: match indices, named groups included, in code units (22.2.7.7, 22.2.7.8).
+ES-07	match	-	-	(?<x><U+00E9>)|(?<y>b)	<U+00E9><U+00E9>	0-1 0-1 -	units	0-2 0-2 -	-
+ES-07	match	-	-	(?:(?<n>a)|(?<n>b))$	<U+20AC>b	1-2 - 1-2	units	3-4 - 3-4	-
+
+# ES-08: a backreference under i without u compares by Canonicalize, not by
+
+# simple case folding (22.2.2.7.2 BackreferenceMatcher).
+ES-08	match	-	i	(.)\1	K<U+212A>	nomatch	bytes	0-4 0-1	-
+ES-08	match	-	i	(.)\1	s<U+017F>	nomatch	bytes	0-3 0-1	-
+ES-08	match	-	i	(.)\1	<U+00DF><U+1E9E>	nomatch	bytes	0-5 0-2	-
+ES-08	match	-	i	(.)\1	<U+03A9><U+2126>	nomatch	bytes	0-5 0-2	-
+ES-08	match	-	-	(?i:(.)\1)	K<U+212A>	nomatch	bytes	0-4 0-1	-
+ES-08	match	-	i	(?<n>.)\k<n>	K<U+212A>	nomatch	bytes	0-4 0-1	-
+ES-08	match	-	i	(?<=\1(.))x	K<U+212A>x	nomatch	bytes	4-5 1-4	-
+ES-08	match	-	i	(<U+10400>)\1	<U+10400><U+10428>	nomatch	bytes	0-8 0-4	-
+
+# ES-09: a repetition count of 2^32 or more is reduced modulo 2^32. A limit
+
+# refusal is an acceptable answer too.
+ES-09	match	-	-	a{4294967297}	a	compile:limit | nomatch	bytes	0-1	-
+ES-09	match	-	u	a{4294967297}	a	compile:limit | nomatch	bytes	0-1	-
+ES-09	match	-	-	a{4294967296}		compile:limit | nomatch	bytes	0-0	-
+ES-09	match	-	-	^a{0,4294967296}$	aaa	compile:limit | 0-3	bytes	nomatch	-
+ES-09	match	-	-	a{4294967296,}	aaaa	compile:limit | nomatch	bytes	0-4	-
+
+# ES-10: a count too long for the reader is taken for literal text without u,
+
+# and for a malformed count with u.
+ES-10	match	-	-	a{99999999999999999999,1}	a	compile:syntax	bytes	nomatch	-
+ES-10	match	-	-	^a{0,9007199254740993}$	aaa	compile:limit | 0-3	bytes	nomatch	-
+ES-10	match	-	u	^a{0,9007199254740993}$	aaa	compile:limit | 0-3	bytes	compile:syntax	-
+ES-10	match	-	-	a{18446744073709551617}	a{18446744073709551617}	compile:limit | nomatch	bytes	0-23	jsc
