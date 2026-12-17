@@ -1051,7 +1051,9 @@ CPython, PCRE2 and glibc about every pair:
 | Python | equality of the simple *lowercase mapping*, though its literals fold: `(?i)s` matches U+017F and `(?i)(.)\1` does not match "s" U+017F. Under `(?a)`, ASCII |
 | PCRE2 | simple folding with UTF, ASCII without |
 | POSIX, GNU, Java without `UNICODE_CASE` | ASCII |
-| Java with `UNICODE_CASE`, .NET, Vim | simple folding |
+| Java with `UNICODE_CASE` | the run comparison of §5.8 |
+| .NET | the lowercase mapping of §5.8 |
+| Vim | simple folding |
 
 ### 5.7 Backreference versus octal, and the numeric escapes
 
@@ -1071,38 +1073,45 @@ CPython, PCRE2 and glibc about every pair:
 
 | Value | Meaning | Dialects |
 | --- | --- | --- |
-| `SIMPLE_FOLD` | Unicode simple case folding; a caseless literal is its fold orbit ([unicode.md](unicode.md) §5) | PCRE2, Python (its `_sre` equivalence table is this), Java with `UNICODE_CASE`, RE2, Rust, Tcl, Ruby (**probe**: Onigmo can do multi-char folds), ECMAScript `u`/`v`, Vim `\c` (`\cÉ` matches "é"; this row said ASCII-only until it was asked) |
+| `SIMPLE_FOLD` | Unicode simple case folding; a caseless literal is its fold orbit ([unicode.md](unicode.md) §5) | PCRE2, RE2, Rust, Tcl, Ruby (**probe**: Onigmo can do multi-char folds), ECMAScript `u`/`v`, Vim `\c` (`\cÉ` matches "é"; this row said ASCII-only until it was asked) |
 | `FULL_FOLD` | full folding, including length-changing (`ß` ~ `ss`) | Perl. Built; [design.md](design.md) §5.2 |
 | `ES_LEGACY` | ECMA-262 Canonicalize without `u`: simple uppercase mapping, rejected if it is multi-unit or maps non-ASCII to ASCII | ECMAScript without `u` |
-| `ASCII_ONLY` | A-Z only | Java without `UNICODE_CASE`; PCRE2 without UTF; POSIX and GNU (deviation: the locale is treated as C); Emacs (**probe**) |
-| `LOWERCASE_MAP` | Equality under .NET's invariant simple *lowercase mapping*, not a fold orbit. **Deviation:** implemented as `SIMPLE_FOLD`; see §6 and WP-50 | .NET |
+| `ASCII_ONLY` | A-Z only | Java without `UNICODE_CASE`; PCRE2 without UTF; POSIX and GNU (deviation: the locale is treated as C); Python under `(?a)`; Emacs (**probe**) |
+| `PYTHON` | simple folding, with `i`, `I`, U+0130 and U+0131 one | Python |
+| `JAVA` | the JDK's comparisons under `UNICODE_CASE`, below | Java with `UNICODE_CASE` |
+| `DOTNET` | equality of the invariant simple *lowercase mapping*, over UTF-16 units | .NET |
+
+**Python joins four letters.** `re` documents that `[a-z]` under `IGNORECASE`
+also matches U+0130, U+0131, U+017F and U+212A. Simple folding gives the last
+two and not the first two, and `(?i)i` matches both of them. `bytes` patterns,
+which fold ASCII only, are not modelled (§6): this dialect is always in UTF
+mode, so it never folds a byte above 0x7F as Latin-1.
+
+**Java has three comparisons, not one.** With `u = toUpperCase(c)` and
+`f = toLowerCase(u)`, both simple mappings:
+
+| Where the character is written | It matches `d` when |
+| --- | --- |
+| in a run of literals, or compared by a backreference | `f(d) = f(c)` |
+| alone, as a literal or a member of a class | `u(c) != f(c)` and `f(d) = f(c)`; otherwise only `d = c` |
+| as part of a range `lo-hi` in a class | `d`, `u(d)` or `f(d)` is inside the range |
+
+So `(?iu)ß` does not match U+1E9E and `(?iu)1ß` does match "1ẞ"; `(?iu)[K]`
+matches U+212A and `(?iu)[K-K]` does not. No two of U+0390 and U+1FD3, U+03B0
+and U+1FE3, or U+FB05 and U+FB06 fold together at all.
 
 **.NET's `IgnoreCase` is a mapping, not a folding, and `CultureInvariant`
-does not change that.** This row used to say the deviation was the
-culture-sensitivity and that the implementation was `CultureInvariant`'s
-answer, which promised a caller who asked for `CultureInvariant` an exact
-result. Measured on 10.0.13 with that option set, eight pairs chosen to
-separate the two rules in both directions:
+does not change that.** Two characters match when their invariant simple
+lowercase mappings are equal, with U+0130 left alone as invariant casing
+leaves it, so U+017F does not match "s" and U+0345 does not match U+03B9. The
+matcher compares UTF-16 units and a surrogate has no case, so **nothing above
+U+FFFF folds**: `(?i)\x{10400}` matches that character and not U+10428.
 
-| Pair | Simple fold | Lowercase map | .NET |
-| --- | --- | --- | --- |
-| U+017F, `s` | together | apart | no |
-| U+0345, U+03B9 | together | apart | no |
-| U+212A, `k` | together | together | yes |
-| U+1E9E, U+00DF | together | together | yes |
-| U+13A0, U+AB70 | together | together | yes |
-| U+0131, `I` | apart | apart | no |
-| U+00DF, "ss" | full folding only | apart | no |
-| U+0130, `i` | apart | together in UnicodeData | no |
-
-Every row follows the mapping and not the orbit. The last stops it being
-`Simple_Lowercase_Mapping` outright: .NET's invariant casing leaves the
-dotted and dotless I alone deliberately, so the rule is that mapping with
-those two excluded. **The rule needs no locale**, so the missing locale the
-old row blamed is not what blocks it - which is why this is a work package
-and not a permanent deviation. Only the two "together, apart" pairs
-disagree with this library today; `dotnet_flags_diff.py` excludes exactly
-those and fails if a third joins them.
+`make check-oracle-literal-folds` compares each dialect's whole relation with
+its reference: every cased character against every other, as a literal, a
+literal in a run, a class, a range, a negated class and a backreference.
+Properties, shorthands and POSIX classes under a caseless mode are not part of
+it (§6).
 
 **Full folding is a property of a run, not of a character.** `ß` folds to
 "ss" and the `ﬀ` ligature folds to "ff", so under Perl's `/i` one pattern
@@ -2427,7 +2436,9 @@ answer.
 | Python | `\N{NAME}` resolves against UCD 17.0.0 rather than against CPython's own table | this library has one Unicode version and names come from it ([unicode.md](unicode.md) §2). A name added or renamed between CPython's table and UCD 17.0.0 would resolve differently; no such case has been found, and the differential would report one as a disagreement | - |
 | Python | `bytes` patterns are not modelled: a `str` pattern is the whole of this dialect | `re` has two subjects, `str` and `bytes`, selected by the *type of the pattern object* rather than by a flag - a distinction a C API taking a byte string cannot make. The `str` half is the one with rules of its own; the `bytes` half is a narrower ASCII mode of it. `(?L)` is refused for the same reason it is refused in `re` for a `str` pattern | `GRX_ERR_UNSUPPORTED` for `L` |
 | .NET | An **explicit group number** - `(?<5>a)`, and `(?<1>b)` beside an unnamed group - is refused | .NET's numbering is a partition everywhere else and these two spellings leave it: measured on 10.0.13, `(?<5>a)(b)` reports numbers 0, 1 and 5 while `Groups.Count` is 3, so the numbering is **sparse**; and `(a)(?<1>b)` **merges** the two into one group 1 holding "b". A sparse or merged numbering is not a partition, and approximating either would move text into a slot the reference never puts it in, so both are refused and both rows stay in the probe so the refusal is visible. `tools/oracle/dotnet_names_diff.py` excludes exactly these two and fails if either ever compiles. **A repeated *name* is not in this row**: that one merges too, and is implemented - it was refused until the naming differential asked what .NET does with it | `GRX_DIAG_INVALID_GROUP_NAME` |
-| .NET | `IgnoreCase` folds where .NET maps; balancing groups deferred | §5.8 - and the row there used to blame the culture, which measurement refuted: `CultureInvariant` does not make .NET agree, because the rule is the invariant simple lowercase mapping and not a fold orbit. Two pairs disagree today, U+017F against `s` and U+0345 against U+03B9, both of them "folds together, maps apart"; `dotnet_flags_diff.py` excludes exactly those and fails if a third joins them. WP-50, because the rule needs no locale; [design.md](design.md) §2 for the balancing groups | `GRX_ERR_UNSUPPORTED` for balancing groups |
+| .NET | Balancing groups deferred | [design.md](design.md) §2 | `GRX_ERR_UNSUPPORTED` for balancing groups |
+| Vim | A caseless literal folds simply in every pattern shape | **Vim contradicts itself.** Its help says `\c` ignores the case of normal letters and defines no folding, and the pinned Vim 9.2 answers by the shape of the pattern and by the regexp engine. A class folds simply in both engines, and so does a literal that starts an unanchored match; `\c^K$` does not match U+212A in the backtracking engine, where `\cK` and the NFA engine do, and some sixty pairs behave so (U+017F with `s` among them). `\cÃ` does not match "Ã" at all, and `\c[^\x{345}]` matches U+0345 in the NFA engine. This library gives every shape the simple folding. `make check-oracle-literal-folds` names each self-contradiction it meets and fails when one stops happening. No work package: there is no single answer to match | - |
+| Java, .NET | A property under a caseless mode is closed by simple folding | `(?i)\p{Lu}` matches more in both references, which treat the cased categories as one set: the JDK with or without `UNICODE_CASE`, .NET under `IgnoreCase`. So `\p{Lt}` under it matches "A" there and not here, and `\p{Ll}` without `UNICODE_CASE` matches "À" there and not here. Owned by WP-51 ([work-packages.md](work-packages.md)) | - |
 | Emacs | Syntax classes (`\s-`, `\w`) use fixed Unicode definitions, not a syntax table | no syntax table | - |
 | Vim | The subject is a string, not a buffer | vim's help describes matching against a *buffer*, where `.` refuses the line break. `matchstrpos()` over a string is what this library can be, and what its differential asks: there `a.b` matches "a\nb", `[^x]` matches the break, and `^`, `$`, `\_^` and `\_$` hold at the two ends only. The `\_` forms are still distinct, because `\s` refuses a break and `\_s` accepts one | - |
 | Vim | `\i`, `\k`, `\f` and `\p` are vim's *defaults* | those four are the options 'isident', 'iskeyword', 'isfname' and 'isprint', and a user who has changed one has a dialect this library does not read. Measured at the defaults, and measured by enumeration: every one of the 1,114,112 code points put to vim for each of the 52 class spellings, which is what a set whose members are decided one at a time needs. They had been *sampled* instead, and three of the four were wrong - `\i` and `\k` both missed U+00B5, and `\k` took in 5,463 code points vim excludes. **That correction went two code points too far**, fixed 2026-09-24: U+00D7 and U+00F7 are the only members of 192-255 that vim's `@` does not cover, so the explicit range is the whole reason they are keyword characters, and vim matches both with `\k`. The enumeration ran `vim -u NONE`, which leaves vim *Vi-compatible*, and 'iskeyword' is one of exactly two regex-visible options whose default differs between the two modes - `@,48-57,_` there against the `@,48-57,_,192-255` vim's help calls the Vim default. 'isident' does not differ, which is why `\i` had `{0xC0, 0xFF}` whole while `\k` had a hole in the same range: one numeric range, measured twice, under two different defaults. `tools/oracle/vim_diff.py` pins the option now, beside the encoding pin, rather than the mode - the mode would also flip 'cpoptions', which is the other difference and not the one in question | - |

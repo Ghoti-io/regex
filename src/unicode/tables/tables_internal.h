@@ -237,6 +237,24 @@ extern const size_t grx_unicode_es_legacy_orbit_count;
 extern const uint32_t grx_unicode_es_legacy_orbit_members[];
 extern const size_t grx_unicode_es_legacy_orbit_member_count;
 
+/** The JDK's `toLowerCase(toUpperCase(c))` under UNICODE_CASE. */
+extern const GRX_UnicodeOrbit grx_unicode_java_orbits[];
+extern const size_t grx_unicode_java_orbit_count;
+extern const uint32_t grx_unicode_java_orbit_members[];
+extern const size_t grx_unicode_java_orbit_member_count;
+
+/** .NET's IgnoreCase: simple lowercase over the BMP, U+0130 apart. */
+extern const GRX_UnicodeOrbit grx_unicode_dotnet_orbits[];
+extern const size_t grx_unicode_dotnet_orbit_count;
+extern const uint32_t grx_unicode_dotnet_orbit_members[];
+extern const size_t grx_unicode_dotnet_orbit_member_count;
+
+/** Simple folding with `i`, `I`, U+0130 and U+0131 joined. */
+extern const GRX_UnicodeOrbit grx_unicode_python_orbits[];
+extern const size_t grx_unicode_python_orbit_count;
+extern const uint32_t grx_unicode_python_orbit_members[];
+extern const size_t grx_unicode_python_orbit_member_count;
+
 /**
  * Simple_Uppercase_Mapping and Simple_Lowercase_Mapping.
  *

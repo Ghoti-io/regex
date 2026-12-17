@@ -286,6 +286,62 @@ size_t grx_unicode_es_legacy_orbit(
       codepoint, out);
 }
 
+/** One of the generated orbit tables. */
+typedef struct {
+  const GRX_UnicodeOrbit * index;
+  size_t count;
+  const uint32_t * members;
+} OrbitTable;
+
+/** The table a folding reads, or an empty one for a folding with none. */
+static OrbitTable orbit_table(GRX_FoldKind kind) {
+  switch (kind) {
+    case GRX_FOLD_SIMPLE:
+    case GRX_FOLD_SIMPLE_ASCII_APART:
+    case GRX_FOLD_FULL:
+    case GRX_FOLD_FULL_ASCII_APART:
+      // The same table. Where they differ is in what a *class* closure does
+      // with an orbit that straddles U+0080, which is
+      // grx_charclass_fold_closure()'s business and not this table's.
+      return (OrbitTable){grx_unicode_fold_orbits,
+          grx_unicode_fold_orbit_count, grx_unicode_fold_orbit_members};
+    case GRX_FOLD_ES_LEGACY:
+      return (OrbitTable){grx_unicode_es_legacy_orbits,
+          grx_unicode_es_legacy_orbit_count,
+          grx_unicode_es_legacy_orbit_members};
+    case GRX_FOLD_JAVA:
+      return (OrbitTable){grx_unicode_java_orbits,
+          grx_unicode_java_orbit_count, grx_unicode_java_orbit_members};
+    case GRX_FOLD_DOTNET:
+      return (OrbitTable){grx_unicode_dotnet_orbits,
+          grx_unicode_dotnet_orbit_count, grx_unicode_dotnet_orbit_members};
+    case GRX_FOLD_PYTHON:
+      return (OrbitTable){grx_unicode_python_orbits,
+          grx_unicode_python_orbit_count, grx_unicode_python_orbit_members};
+    case GRX_FOLD_NONE:
+    case GRX_FOLD_ASCII:
+    case GRX_FOLD_LOWERCASE:
+    case GRX_FOLD_COUNT:
+    default:
+      return (OrbitTable){NULL, 0, NULL};
+  }
+}
+
+size_t grx_unicode_orbit_alone(GRX_FoldKind kind, uint32_t codepoint,
+    uint32_t out[GRX_FOLD_ORBIT_MAX]) {
+  if (!out) {
+    return 0;
+  }
+  if (kind == GRX_FOLD_JAVA) {
+    uint32_t upper = grx_unicode_upper_simple(codepoint);
+    if (upper == grx_unicode_lower_simple(upper)) {
+      out[0] = codepoint;
+      return 1;
+    }
+  }
+  return grx_unicode_orbit(kind, codepoint, out);
+}
+
 size_t grx_unicode_orbit(GRX_FoldKind kind, uint32_t codepoint,
     uint32_t out[GRX_FOLD_ORBIT_MAX]) {
   if (!out) {
@@ -317,6 +373,13 @@ size_t grx_unicode_orbit(GRX_FoldKind kind, uint32_t codepoint,
     }
     case GRX_FOLD_ES_LEGACY:
       return grx_unicode_es_legacy_orbit(codepoint, out);
+    case GRX_FOLD_JAVA:
+    case GRX_FOLD_DOTNET:
+    case GRX_FOLD_PYTHON: {
+      OrbitTable table = orbit_table(kind);
+      return orbit_lookup(
+          table.index, table.count, table.members, codepoint, out);
+    }
     case GRX_FOLD_ASCII:
       if (codepoint >= 'A' && codepoint <= 'Z') {
         out[0] = codepoint;
@@ -383,22 +446,7 @@ size_t grx_unicode_fold_sequence(
 }
 
 size_t grx_unicode_orbit_table_size(GRX_FoldKind kind) {
-  switch (kind) {
-    case GRX_FOLD_SIMPLE:
-    case GRX_FOLD_SIMPLE_ASCII_APART:
-    case GRX_FOLD_FULL:
-    case GRX_FOLD_FULL_ASCII_APART:
-      return grx_unicode_fold_orbit_count;
-    case GRX_FOLD_ES_LEGACY:
-      return grx_unicode_es_legacy_orbit_count;
-    case GRX_FOLD_ASCII:
-      return 26;
-    case GRX_FOLD_NONE:
-    case GRX_FOLD_LOWERCASE:
-    case GRX_FOLD_COUNT:
-    default:
-      return 0;
-  }
+  return kind == GRX_FOLD_ASCII ? 26 : orbit_table(kind).count;
 }
 
 size_t grx_unicode_orbit_table_at(GRX_FoldKind kind, size_t index,
@@ -406,41 +454,20 @@ size_t grx_unicode_orbit_table_at(GRX_FoldKind kind, size_t index,
   if (!out || index >= grx_unicode_orbit_table_size(kind)) {
     return 0;
   }
-
-  const GRX_UnicodeOrbit * entry;
-  const uint32_t * members;
-  switch (kind) {
-    case GRX_FOLD_SIMPLE:
-    case GRX_FOLD_SIMPLE_ASCII_APART:
-    case GRX_FOLD_FULL:
-    case GRX_FOLD_FULL_ASCII_APART:
-      // The same table. Where they differ is in what a *class* closure
-      // does with an orbit that straddles U+0080, which is
-      // grx_charclass_fold_closure()'s business and not this table's.
-      entry = &grx_unicode_fold_orbits[index];
-      members = grx_unicode_fold_orbit_members;
-      break;
-    case GRX_FOLD_ES_LEGACY:
-      entry = &grx_unicode_es_legacy_orbits[index];
-      members = grx_unicode_es_legacy_orbit_members;
-      break;
-    case GRX_FOLD_ASCII:
-      out[0] = (uint32_t)('A' + index);
-      out[1] = (uint32_t)('a' + index);
-      return 2;
-    case GRX_FOLD_NONE:
-    case GRX_FOLD_LOWERCASE:
-    case GRX_FOLD_COUNT:
-    default:
-      return 0;
+  if (kind == GRX_FOLD_ASCII) {
+    out[0] = (uint32_t)('A' + index);
+    out[1] = (uint32_t)('a' + index);
+    return 2;
   }
 
+  OrbitTable table = orbit_table(kind);
+  const GRX_UnicodeOrbit * entry = &table.index[index];
   size_t written = entry->count;
   if (written > GRX_FOLD_ORBIT_MAX) {
     written = GRX_FOLD_ORBIT_MAX;
   }
   for (size_t i = 0; i < written; i++) {
-    out[i] = members[entry->first + i];
+    out[i] = table.members[entry->first + i];
   }
   return written;
 }

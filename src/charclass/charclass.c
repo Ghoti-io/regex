@@ -491,6 +491,54 @@ GRX_Result grx_charclass_fold_closure(GRX_CharClass * cls, GRX_FoldKind kind,
   return result;
 }
 
+GRX_Result grx_charclass_fold_item(GRX_CharClass * cls, GRX_FoldKind kind,
+    int single, const GRX_Limits * limits) {
+  if (!cls) {
+    return GRX_ERR_INVALID;
+  }
+  if (kind != GRX_FOLD_JAVA) {
+    return grx_charclass_fold_closure(cls, kind, limits);
+  }
+
+  GRX_CharClass additions;
+  grx_charclass_init(&additions, cls->allocator);
+  GRX_Result result = GRX_OK;
+  if (single) {
+    if (cls->count) {
+      uint32_t members[GRX_FOLD_ORBIT_MAX];
+      size_t count
+          = grx_unicode_orbit_alone(kind, cls->ranges[0].low, members);
+      for (size_t i = 0; i < count && result == GRX_OK; i++) {
+        result = grx_charclass_add_range(
+            &additions, members[i], members[i], limits);
+      }
+    }
+  }
+  else {
+    // Every character with a mapping of either kind is in some orbit, so the
+    // table is the list of the ones a range can gain.
+    size_t orbits = grx_unicode_orbit_table_size(kind);
+    for (size_t i = 0; i < orbits && result == GRX_OK; i++) {
+      uint32_t members[GRX_FOLD_ORBIT_MAX];
+      size_t count = grx_unicode_orbit_table_at(kind, i, members);
+      for (size_t j = 0; j < count && result == GRX_OK; j++) {
+        uint32_t upper = grx_unicode_upper_simple(members[j]);
+        if (grx_charclass_contains(cls, upper)
+            || grx_charclass_contains(cls, grx_unicode_lower_simple(upper))) {
+          result = grx_charclass_add_range(
+              &additions, members[j], members[j], limits);
+        }
+      }
+    }
+  }
+
+  if (result == GRX_OK) {
+    result = grx_charclass_union(cls, &additions, limits);
+  }
+  grx_charclass_clear(&additions);
+  return result;
+}
+
 GRX_Result grx_charclass_copy(GRX_CharClass * cls, const GRX_CharClass * other,
     const GRX_Limits * limits) {
   if (!cls || !other) {

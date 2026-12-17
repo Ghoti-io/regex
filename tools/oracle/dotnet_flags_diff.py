@@ -67,47 +67,6 @@ DROPPED_LETTERS = {
          "the letter asks for what is already true",
 }
 
-# Caseless pairs this library answers differently, excluded by (pattern,
-# subject) and checked in both directions. **This is one finding, and it is
-# not the one `dialects.md` recorded.** Section 5.8's `CULTURE` row said the
-# deviation was .NET's culture-sensitive `ToLower`, "implemented as
-# `SIMPLE_FOLD`, i.e. `CultureInvariant`" - so a caller asking for
-# `CultureInvariant` was promised an exact answer. It is not exact: U+017F
-# declines `s` in .NET *with* `CultureInvariant` set, where simple folding
-# matches, because `IgnoreCase` is equality under .NET's invariant simple
-# *lowercase mapping* and not under case folding. Measured on 10.0.13, with
-# eight pairs chosen to separate the two rules in both directions:
-#
-#   U+017F vs `s`        folds together, maps apart   -> .NET says no
-#   U+0345 vs U+03B9     folds together, maps apart   -> .NET says no
-#   U+212A vs `k`        both                         -> .NET says yes
-#   U+1E9E vs U+00DF     both                         -> .NET says yes
-#   U+13A0 vs U+AB70     both                         -> .NET says yes
-#   U+0131 vs `I`        neither                      -> .NET says no
-#   U+00DF vs "ss"       full folding only            -> .NET says no
-#   U+0130 vs `i`        maps together in UnicodeData -> .NET says no
-#
-# The last is the one that stops this being UnicodeData's
-# Simple_Lowercase_Mapping outright: .NET's invariant casing leaves the
-# dotted and dotless I alone deliberately, so the rule is that mapping with
-# those two excluded.
-#
-# The work is a new fold kind with an orbit table built from
-# Simple_Lowercase_Mapping, which is locale-free and so is *not* blocked by
-# the missing locale the old row blamed. It is out of this slice and written
-# up rather than left here: see documentation/work-packages.md.
-#
-# **Only the "folds together, maps apart" rows disagree**, which is what
-# makes the characterization above a measurement rather than a story: of
-# the eight pairs, six agree with this library already - including U+0130
-# against `i`, which both decline - and the two that do not are exactly
-# the two where a simple fold orbit joins what the lowercase mapping
-# separates.
-EXCLUDED_PAIRS = {
-    ("\u017f", "S"): "folds together, maps apart: see above",
-    ("\u017f", "s"): "folds together, maps apart: see above",
-    ("\u0345", "\u03b9"): "folds together, maps apart: see above",
-}
 
 
 # The flagged rows that answer `compile` rather than a match, and what
@@ -187,7 +146,6 @@ def main():
         raise SystemExit("the inventory has changed; re-record the probe")
 
     plain, ecma, excluded, dropped = [], [], 0, 0
-    pairs, stale = 0, []
     for index, row in enumerate(pinned["cases"]):
         if row["mode"] != "first" or not row["flags"]:
             continue
@@ -211,8 +169,7 @@ def main():
         if any(c in DROPPED_LETTERS for c in row["flags"]):
             dropped += 1
         entry = dict(index=index, letters=letters, pattern=row["pattern"],
-                     subject=row["subject"],
-                     pair=(row["pattern"], row["subject"]))
+                     subject=row["subject"])
         (ecma if "E" in row["flags"] else plain).append(entry)
 
     # Every flagged compile row is covered by a match row or named.
@@ -243,36 +200,21 @@ def main():
         for row, line in zip(rows, ask(args.driver, rows, options)):
             wanted = pinned["answers"][row["index"]]
             actual = parse_answer(line)
-            if row["pair"] in EXCLUDED_PAIRS:
-                # Both directions, `check_exclusions.py`'s rule: an exclusion
-                # for a disagreement that has stopped happening is an
-                # exclusion that has outlived its reason.
-                if actual == wanted:
-                    stale.append((row, actual, wanted))
-                else:
-                    pairs += 1
-                continue
             if actual == wanted:
                 passed += 1
             else:
                 failures.append((row, actual, wanted))
 
-    for row, actual, wanted in stale:
-        print("case %d %r over %r: the exclusion is stale, both now say %s"
-              % (row["index"], row["pattern"], row["subject"],
-                 json.dumps(actual)), file=sys.stderr)
-    failures += stale
     for row, actual, wanted in failures:
         print("case %d %r flags %r over %r: %s, the reference says %s"
               % (row["index"], row["pattern"],
                  pinned["cases"][row["index"]]["flags"], row["subject"],
                  json.dumps(actual), json.dumps(wanted)), file=sys.stderr)
     print("inventory %s; .NET flags: %d asked (%d of them ECMAScript), "
-          "%d agree, %d excluded by letter, %d excluded as a named caseless "
-          "pair, %d with a dropped letter, %d stale exclusion, "
+          "%d agree, %d excluded by letter, %d with a dropped letter, "
           "%d disagreement, %d flagged compile row covered by nothing"
           % (dotnet_probe.DOTNET_INVENTORY_REVISION, len(plain) + len(ecma),
-             len(ecma), passed, excluded, pairs, dropped, len(stale),
+             len(ecma), passed, excluded, dropped,
              len(failures), len(uncovered)))
     return bool(failures) or bool(uncovered)
 

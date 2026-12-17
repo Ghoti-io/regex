@@ -700,6 +700,30 @@ Perl the sequences only full folding can relate. The partition check below
 cannot stand in for it: it compares tables, and several engines compare a
 backreference by a rule of its own rather than by the one their literals use.
 
+### The caseless literal check
+
+`make check-oracle-literal-folds` puts every character that any case mapping
+links to another, as a pattern, to each dialect's reference and to this library
+under each caseless mode, with all of them as subjects: Node, Perl, CPython,
+PCRE2, glibc, the JDK, .NET, Vim, Go and the Rust crate. What matched *is* the
+fold relation, so a pair joined that should not be is as visible as one that is
+missed. It asks six ways, because references differ among them: a literal
+alone, a literal beside another, a class, a range, a negated class and a
+backreference. Before the dialects had their own foldings it found
+disagreements in Java, .NET, Python and Vim, of which only Vim's are the
+reference's own doing.
+
+Three kinds of row are set aside, each checked so that it cannot outlive its
+reason: characters a reference's older Unicode data lacks (asked with
+`\p{Cn}` where the reference can say, and listed with a witness pair where it
+cannot), Vim's self-contradictions (exact rows, which fail the run when no
+longer seen), and the pattern shape in which Vim folds less, pinned by a few
+probes.
+
+It does not ask about properties, shorthands or POSIX classes, or about full
+folding's multi-character sequences, which the backreference check and the
+`perl/folding.rxt` vectors hold.
+
 ### The case-fold orbit check
 
 `make check-oracle-folds` compares the fold table as a **partition**: not

@@ -1086,3 +1086,68 @@ TEST(CaselessBackreference, MayBeLongerThanTheGroup) {
   EXPECT_TRUE(finds(GRX_SYNTAX_PERL, "^([\uFB00-\uFB02])\\1$", "i",
       "\uFB00ff"));
 }
+
+// .NET's IgnoreCase is equality of the invariant simple lowercase mapping over
+// UTF-16 units, not a fold orbit.
+TEST(CaselessLiteral, DotnetComparesLowercaseOverUtf16Units) {
+  const GRX_Syntax net = GRX_SYNTAX_DOTNET;
+  for (const char * pattern : {"^s$", "^[s]$", "^[s-s]$"}) {
+    EXPECT_FALSE(finds(net, pattern, "i", LONG_S)) << pattern;
+  }
+  EXPECT_TRUE(finds(net, "^[^s]$", "i", LONG_S));
+  EXPECT_FALSE(finds(net, "^ͅ$", "i", "ι"));
+  EXPECT_FALSE(finds(net, "^(.)\\1$", "i", std::string("s") + LONG_S));
+  // A surrogate has no case, so no astral pair folds.
+  EXPECT_FALSE(finds(net, "^\U00010400$", "i", "\U00010428"));
+  EXPECT_FALSE(finds(net, "^a\U00010400$", "i", "a\U00010428"));
+  EXPECT_TRUE(finds(net, "^\U00010400$", "i", "\U00010400"));
+  EXPECT_TRUE(finds(net, "^k$", "i", KELVIN));
+  EXPECT_TRUE(finds(net, "^[a-z]$", "i", KELVIN));
+  EXPECT_TRUE(finds(net, "^ß$", "i", "ẞ"));
+  EXPECT_FALSE(finds(net, "^i$", "i", "İ"));
+}
+
+// The JDK under UNICODE_CASE compares a lone character, a run, and a range
+// three ways.
+TEST(CaselessLiteral, JavaTellsALoneCharacterARunAndARangeApart) {
+  const GRX_Syntax java = GRX_SYNTAX_JAVA;
+  for (const char * other : {"İ", "ı"}) {
+    EXPECT_TRUE(finds(java, "^i$", "iu", other)) << other;
+    EXPECT_TRUE(finds(java, "^[i]$", "iu", other)) << other;
+    EXPECT_TRUE(finds(java, "^(.)\\1$", "iu", std::string("i") + other));
+    EXPECT_FALSE(finds(java, "^i$", "i", other)) << other;
+  }
+  // Alone, a character whose uppercase and folded forms coincide matches only
+  // itself; beside another, it folds.
+  const std::string capital = "ẞ";
+  EXPECT_FALSE(finds(java, std::string("^") + SHARP_S + "$", "iu", capital));
+  EXPECT_FALSE(
+      finds(java, std::string("^[") + SHARP_S + "]$", "iu", capital));
+  EXPECT_TRUE(finds(
+      java, std::string("^1") + SHARP_S + "$", "iu", "1" + capital));
+  EXPECT_TRUE(finds(java, "^" + capital + "$", "iu", SHARP_S));
+  // A quantified character is alone again.
+  EXPECT_FALSE(finds(
+      java, std::string("^1") + SHARP_S + "+$", "iu", "1" + capital));
+  EXPECT_FALSE(finds(java, "^ΐ$", "iu", "ΐ"));
+  EXPECT_FALSE(finds(java, "^aΐ$", "iu", "aΐ"));
+  // A range takes a character by its uppercase mapping or the lowercase of
+  // that, which the Kelvin sign's miss a range holding only `K`.
+  EXPECT_TRUE(finds(java, "^K$", "iu", KELVIN));
+  EXPECT_TRUE(finds(java, "^[K]$", "iu", KELVIN));
+  EXPECT_FALSE(finds(java, "^[K-K]$", "iu", KELVIN));
+  EXPECT_TRUE(finds(java, "^[k-k]$", "iu", KELVIN));
+  EXPECT_TRUE(finds(java, "^[a-z]$", "iu", LONG_S));
+  EXPECT_FALSE(finds(java, "^[^i]$", "iu", "ı"));
+}
+
+// `re` joins `i`, `I`, U+0130 and U+0131, as its documentation says.
+TEST(CaselessLiteral, PythonJoinsTheFourIs) {
+  for (const char * other : {"I", "İ", "ı"}) {
+    EXPECT_TRUE(finds(GRX_SYNTAX_PYTHON, "^i$", "i", other)) << other;
+    EXPECT_TRUE(finds(GRX_SYNTAX_PYTHON, "^[h-j]$", "i", other)) << other;
+    EXPECT_FALSE(finds(GRX_SYNTAX_PYTHON, "^[^i]$", "i", other)) << other;
+  }
+  EXPECT_FALSE(finds(GRX_SYNTAX_PYTHON, "(?a)^i$", "i", "ı"));
+  EXPECT_FALSE(finds(GRX_SYNTAX_PERL, "^i$", "i", "ı"));
+}

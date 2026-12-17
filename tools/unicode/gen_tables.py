@@ -826,6 +826,44 @@ def es_legacy_canonicalize(code, simple_upper, special_upper):
     return result
 
 
+def java_fold_map(simple_upper, simple_lower):
+    """The JDK's UNICODE_CASE comparison of a run or a backreference.
+
+    `toLowerCase(toUpperCase(c))`, both simple mappings, as
+    tools/oracle/literal_fold_diff.py measures it.
+    """
+    out = {}
+    for code in set(simple_upper) | set(simple_lower):
+        upper = simple_upper.get(code, code)
+        folded = simple_lower.get(upper, upper)
+        if folded != code:
+            out[code] = folded
+    return out
+
+
+def dotnet_fold_map(simple_lower):
+    """.NET's IgnoreCase: the simple lowercase mapping, over UTF-16 units.
+
+    Two departures, both measured: U+0130 is left alone, as invariant casing
+    leaves it, and nothing above U+FFFF folds, because the reference compares
+    surrogates and a surrogate has no case.
+    """
+    return {code: lower for code, lower in simple_lower.items()
+            if code <= 0xFFFF and code != 0x130}
+
+
+def python_fold_orbits(folds, universe):
+    """Simple folding, with the four letters `re` joins as one.
+
+    CPython documents that `[a-z]` under IGNORECASE also matches U+0130 and
+    U+0131, which simple case folding does not relate to `i`.
+    """
+    joined = dict(folds)
+    joined[0x130] = 0x69
+    joined[0x131] = 0x69
+    return build_orbits(joined, universe | {0x130, 0x131})
+
+
 # ---------------------------------------------------------------------------
 # Emitting C
 # ---------------------------------------------------------------------------
@@ -1088,9 +1126,24 @@ def build_tables(ucd, version):
     es_universe = set(es_map.keys()) | set(es_map.values())
     es_orbits = build_orbits(es_map, es_universe)
 
+    java_map = java_fold_map(simple_upper, simple_lower)
+    java_orbits = build_orbits(java_map,
+                               set(java_map) | set(java_map.values()))
+    dotnet_map = dotnet_fold_map(simple_lower)
+    dotnet_orbits = build_orbits(dotnet_map,
+                                 set(dotnet_map) | set(dotnet_map.values()))
+    python_orbits = python_fold_orbits(folds, fold_universe)
+    for orbits in (fold_orbits, es_orbits, java_orbits, dotnet_orbits,
+                   python_orbits):
+        # GRX_FOLD_ORBIT_MAX, which every caller's buffer is sized by.
+        assert max(map(len, orbits.values())) <= 4
+
     strings = build_string_sets(ucd)
 
     return {
+        "java_orbits": java_orbits,
+        "dotnet_orbits": dotnet_orbits,
+        "python_orbits": python_orbits,
         "version": version,
         "properties": properties,
         "string_sets": strings["sets"],
@@ -1343,6 +1396,24 @@ extern const size_t grx_unicode_es_legacy_orbit_count;
 extern const uint32_t grx_unicode_es_legacy_orbit_members[];
 extern const size_t grx_unicode_es_legacy_orbit_member_count;
 
+/** The JDK's `toLowerCase(toUpperCase(c))` under UNICODE_CASE. */
+extern const GRX_UnicodeOrbit grx_unicode_java_orbits[];
+extern const size_t grx_unicode_java_orbit_count;
+extern const uint32_t grx_unicode_java_orbit_members[];
+extern const size_t grx_unicode_java_orbit_member_count;
+
+/** .NET's IgnoreCase: simple lowercase over the BMP, U+0130 apart. */
+extern const GRX_UnicodeOrbit grx_unicode_dotnet_orbits[];
+extern const size_t grx_unicode_dotnet_orbit_count;
+extern const uint32_t grx_unicode_dotnet_orbit_members[];
+extern const size_t grx_unicode_dotnet_orbit_member_count;
+
+/** Simple folding with `i`, `I`, U+0130 and U+0131 joined. */
+extern const GRX_UnicodeOrbit grx_unicode_python_orbits[];
+extern const size_t grx_unicode_python_orbit_count;
+extern const uint32_t grx_unicode_python_orbit_members[];
+extern const size_t grx_unicode_python_orbit_member_count;
+
 /**
  * Simple_Uppercase_Mapping and Simple_Lowercase_Mapping.
  *
@@ -1568,6 +1639,9 @@ def write_case(out_dir, tables):
         emit_map(out, "grx_unicode_es_legacy_map", tables["es_map"])
         emit_orbits(
             out, "grx_unicode_es_legacy_orbit", tables["es_orbits"])
+        emit_orbits(out, "grx_unicode_java_orbit", tables["java_orbits"])
+        emit_orbits(out, "grx_unicode_dotnet_orbit", tables["dotnet_orbits"])
+        emit_orbits(out, "grx_unicode_python_orbit", tables["python_orbits"])
 
 
 def emit_u16_array(out, values, per_line=12):

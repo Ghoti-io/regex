@@ -66,11 +66,6 @@ EXCLUDED = {
     # differential carries the measurement.
     (r"\p{IsGreek}", "\u03b1"): "refused: an `Is`-prefixed block name",
     (r"\p{IsBasicLatin}", "a"): "refused: an `Is`-prefixed block name",
-    # Case folding. `(?i)` on .NET is ToLower, not case folding, so U+017F
-    # does not fold to "s" there and does here. A deviation already
-    # recorded, not a defect: dialects.md section 5.8.
-    ("(?i)\u017f", "s"): "`(?i)` is ToLower on .NET, implemented here as "
-                          "SIMPLE_FOLD and documented as a deviation",
 }
 
 

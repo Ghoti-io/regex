@@ -202,6 +202,26 @@ GRX_Result grx_charclass_fold_closure(GRX_CharClass * cls, GRX_FoldKind kind,
     const GRX_Limits * limits);
 
 /**
+ * @brief Fold one class item, for the two dialects that fold item by item.
+ *
+ * The JDK and .NET fold the characters and ranges a class *names* and leave
+ * the rest of the class to other rules. .NET's is an ordinary closure. The
+ * JDK's is not: a single character takes grx_unicode_orbit_alone(), and a
+ * range takes in every character whose uppercase mapping, or the lowercase
+ * of that, falls inside it, so `(?iu)[K-K]` does not match U+212A where
+ * `(?iu)[K]` does.
+ *
+ * @param cls The item's own set, canonical and not negated. NULL is invalid.
+ * @param kind GRX_FOLD_JAVA or GRX_FOLD_DOTNET.
+ * @param single Non-zero when the item names one character rather than a
+ *   range.
+ * @param limits Caps to apply. NULL applies none.
+ * @return GRX_OK, GRX_ERR_INVALID, GRX_ERR_LIMIT, or GRX_ERR_OOM.
+ */
+GRX_Result grx_charclass_fold_item(GRX_CharClass * cls, GRX_FoldKind kind,
+    int single, const GRX_Limits * limits);
+
+/**
  * @brief Replace one class's contents with a copy of another's.
  *
  * @param cls Destination. NULL is invalid.

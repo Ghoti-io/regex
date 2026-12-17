@@ -60,6 +60,8 @@ typedef struct {
   GRX_Error * error;           ///< Where a failure is reported.
   uint32_t options;            ///< The options the pattern was parsed with.
   GRX_FoldKind fold;           ///< The folding a caseless match uses, or NONE.
+  int literal_alone;           ///< The literal being lowered is not in a run.
+  int literal_joined;          ///< A literal is beside it in a concatenation.
   GRX_ShorthandSet shorthands; ///< The width UCP and the profile choose.
   uint32_t ascii;              ///< Which of those a modifier narrows back.
   int adjacent_literal;       ///< This literal continues a concatenated run.
@@ -764,6 +766,14 @@ static GRX_Result exclude_line_terminators(
 }
 
 /**
+ * Whether a folding reaches a class one named character or range at a time,
+ * and leaves every other item to simple folding.
+ */
+static int folds_by_item(GRX_FoldKind kind) {
+  return kind == GRX_FOLD_JAVA || kind == GRX_FOLD_DOTNET;
+}
+
+/**
  * Evaluate one class node into a set of code points.
  *
  * The order is the whole of the rule: each item's base set, then that item's
@@ -844,12 +854,24 @@ static GRX_Result evaluate_class(
       // over U+017F is no match in pcre2test and in perl under `/ai`, and
       // `(?i)[[:lower:]]` over U+00C9 is no match in perl with its classes
       // Unicode, where a full closure would have taken it.
-      const int unfolded_item = (item->flags & GRX_CLASS_ITEM_NO_FOLD)
+      // The JDK and .NET fold the characters and ranges a class names by
+      // their own rules, here, and keep them out of the closure below.
+      const int ruled = folds_by_item(low->fold)
+          && !(item->flags & GRX_CLASS_ITEM_NO_FOLD)
+          && (item->kind == GRX_CLASS_ITEM_SINGLE
+              || item->kind == GRX_CLASS_ITEM_RANGE);
+      if (ruled) {
+        result = grx_charclass_fold_item(&piece, low->fold,
+            item->kind == GRX_CLASS_ITEM_SINGLE, low->limits);
+      }
+      const int unfolded_item = ruled || (item->flags & GRX_CLASS_ITEM_NO_FOLD)
           || item->kind == GRX_CLASS_ITEM_POSIX
           || (item->kind == GRX_CLASS_ITEM_SHORTHAND
               && !low->profile.caseless_widens_shorthands);
-      result = grx_charclass_union(unfolded_item ? &unfolded : out, &piece,
-          low->limits);
+      if (result == GRX_OK) {
+        result = grx_charclass_union(unfolded_item ? &unfolded : out, &piece,
+            low->limits);
+      }
     }
     grx_charclass_clear(&piece);
 
@@ -859,7 +881,8 @@ static GRX_Result evaluate_class(
     }
   }
 
-  GRX_Result result = grx_charclass_fold_closure(out, low->fold, low->limits);
+  GRX_Result result = grx_charclass_fold_closure(out,
+      folds_by_item(low->fold) ? GRX_FOLD_SIMPLE : low->fold, low->limits);
   if (result == GRX_OK) {
     result = grx_charclass_union(out, &unfolded, low->limits);
   }
@@ -1562,7 +1585,9 @@ static GRX_Result cluster_wrap(Lowering * low, const GRX_Node * node,
 static GRX_Result lower_codepoint(Lowering * low, uint32_t codepoint,
     const GRX_Node * node, uint32_t * out_node) {
   uint32_t orbit[GRX_FOLD_ORBIT_MAX];
-  size_t members = grx_unicode_orbit(low->fold, codepoint, orbit);
+  size_t members = low->literal_alone
+      ? grx_unicode_orbit_alone(low->fold, codepoint, orbit)
+      : grx_unicode_orbit(low->fold, codepoint, orbit);
 
   if (members <= 1) {
     GRX_Result result = add(low, GRX_IR_CHAR, node, out_node);
@@ -2363,7 +2388,8 @@ static void adopt_options(Lowering * low, uint32_t options) {
       low->fold = GRX_FOLD_ASCII;
     }
     if (options & GRX_OPT_ASCII_FOLD_SEPARATE) {
-      if (low->fold == GRX_FOLD_SIMPLE) {
+      if (low->fold == GRX_FOLD_SIMPLE || low->fold == GRX_FOLD_JAVA
+          || low->fold == GRX_FOLD_DOTNET || low->fold == GRX_FOLD_PYTHON) {
         low->fold = GRX_FOLD_SIMPLE_ASCII_APART;
       }
       else if (low->fold == GRX_FOLD_FULL) {
@@ -3025,7 +3051,8 @@ static GRX_Result lower_backref(
     // flags' both: the comparison is made at match time and has nothing
     // else to go by.
     GRX_FoldKind kind = low->fold;
-    if (kind == GRX_FOLD_SIMPLE && low->profile.backref_compares_lowercase) {
+    if ((kind == GRX_FOLD_SIMPLE || kind == GRX_FOLD_PYTHON)
+        && low->profile.backref_compares_lowercase) {
       kind = GRX_FOLD_LOWERCASE;
     }
     backref->backref_fold = (uint8_t)kind;
@@ -3646,6 +3673,14 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
     int outer_adjacent = low->adjacent_literal;
     low->adjacent_literal = kind == GRX_IR_CONCAT && previous_literal
         && child_node->kind == GRX_NODE_LITERAL;
+    int outer_joined = low->literal_joined;
+    const GRX_Node * after_node = next == GRX_INDEX_NONE
+        ? NULL
+        : grx_pattern_node(low->pattern, next);
+    low->literal_joined = kind == GRX_IR_CONCAT
+        && child_node->kind == GRX_NODE_LITERAL
+        && (previous_literal
+            || (after_node && after_node->kind == GRX_NODE_LITERAL));
     int outer_follows = low->composing_skip_follows;
     low->composing_skip_follows = kind == GRX_IR_CONCAT
         && child_node->kind == GRX_NODE_LITERAL
@@ -3655,6 +3690,7 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
     result = lower_node(low, child, &lowered);
     low->atomic_skippable = outer_skippable;
     low->composing_skip_follows = outer_follows;
+    low->literal_joined = outer_joined;
     low->adjacent_literal = outer_adjacent;
     previous_literal = child_node->kind == GRX_NODE_LITERAL;
     if (result == GRX_OK) {
@@ -4316,6 +4352,11 @@ static GRX_Result lower_run_clusters(Lowering * low, const uint32_t * points,
 
 static GRX_Result lower_run(Lowering * low, const uint32_t * points,
     size_t length, const GRX_Node * node, uint32_t * out_node) {
+  // The JDK compares a character that stands alone differently from one in a
+  // run; see grx_unicode_orbit_alone(). The parser gives each code point a
+  // node of its own, so a run is usually known from the concatenation.
+  low->literal_alone = length == 1 && !low->literal_joined;
+
   // Full folding first, because it is the one folding that cannot be taken a
   // code point at a time - and, for most runs, it turns out that it can be
   // after all, which is what fold_run_needed() decides.

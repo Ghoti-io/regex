@@ -927,8 +927,8 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     //
     // `re` has no POSIX classes, so neither graph field says anything here.
     .word_set = GRX_WORD_ALNUM,
-    .fold = GRX_FOLD_SIMPLE,
-    .fold_utf = GRX_FOLD_SIMPLE,
+    .fold = GRX_FOLD_PYTHON,
+    .fold_utf = GRX_FOLD_PYTHON,
     // ...and the same flag narrows the folding, which is where Python and
     // Perl's `/a` part company. See the field's own comment.
     .ascii_classes_fold_ascii = 1,
@@ -970,7 +970,7 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .shorthands = GRX_SHORTHANDS_ASCII,
     .shorthands_wide = GRX_SHORTHANDS_UNICODE,
     .fold = GRX_FOLD_ASCII,
-    .fold_utf = GRX_FOLD_SIMPLE,
+    .fold_utf = GRX_FOLD_JAVA,
     .fold_wide_option = GRX_OPT_JAVA_UNICODE_CASE,
     .newline_lf_option = GRX_OPT_JAVA_UNIX_LINES,
     .property_match = GRX_PROPERTY_JAVA,
@@ -1020,15 +1020,10 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
   // no match and `^..$` matches. And the preference is leftmost-first:
   // `a|ab` over "ab" is 0-1.
   //
-  // `fold_utf` stays SIMPLE and that is a **deviation rather than a
-  // measurement**: `(?i)` on .NET is `ToLower`, not case folding, so
-  // `(?i)\u017F` does not match "s" there and does here.
-  // documentation/dialects.md section 5.8 carries the row and the eight
-  // measured pairs. **`CultureInvariant` does not close the gap**: U+017F
-  // declines "s" on .NET with that option set, because the rule is equality
-  // under the invariant simple lowercase mapping rather than under a fold
-  // orbit. It needs no locale, so it is WP-50 rather than a permanent
-  // deviation.
+  // `(?i)` on .NET is equality of the invariant simple lowercase mapping over
+  // UTF-16 units, not case folding, so `(?i)\u017F` does not match "s" and
+  // no astral pair folds. GRX_FOLD_DOTNET, measured over every cased
+  // character by `make check-oracle-literal-folds`.
   //
   // `search_start` was in this comment as the field nothing divided: `\G.`
   // over "abc" gives three adjacent matches under PREVIOUS_END and under
@@ -1048,8 +1043,8 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .dollar = GRX_DOLLAR_BEFORE_FINAL_NEWLINE,
     .shorthands = GRX_SHORTHANDS_UNICODE,
     .shorthands_wide = GRX_SHORTHANDS_UNICODE,
-    .fold = GRX_FOLD_SIMPLE,
-    .fold_utf = GRX_FOLD_SIMPLE,
+    .fold = GRX_FOLD_DOTNET,
+    .fold_utf = GRX_FOLD_DOTNET,
     .split = GRX_SPLIT_DOTNET,
     // Measured by general category against .NET 10.0.13: `\p{L}`, `\p{Mn}`,
     // `\p{Nd}` and `\p{Pc}`, no category mixed. This was UTS #18 by

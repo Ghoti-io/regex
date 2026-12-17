@@ -82,7 +82,7 @@
 
 /** The longest pattern and subject the driver will carry. */
 #define MAX_PATTERN 4096
-#define MAX_SUBJECT 4096
+#define MAX_SUBJECT 65536
 
 /** Decode hex into `out`, returning the byte count or (size_t)-1. */
 static size_t decode_hex(const char * text, char * out, size_t capacity) {
@@ -234,6 +234,43 @@ static void do_replace(pcre2_code * code, const char * subject,
   printf("\n");
 }
 
+/**
+ * Print every match's span, in grx_match.c's `all` shape without the count's
+ * groups: `all <count> <start>:<end> ...`. The patterns put to this mode match
+ * at least one character, so the next search starts where this one ended.
+ */
+static void do_find_all(
+    pcre2_code * code, const char * subject, size_t subject_length) {
+  static size_t spans[2 * MAX_SUBJECT];
+  pcre2_match_data * data = pcre2_match_data_create_from_pattern(code, NULL);
+  if (!data) {
+    printf("skip nomemory\n");
+    return;
+  }
+  size_t count = 0;
+  size_t at = 0;
+  while (at < subject_length && count < MAX_SUBJECT) {
+    if (pcre2_match(code, (PCRE2_SPTR)subject, subject_length, at, 0, data,
+            NULL) < 0) {
+      break;
+    }
+    PCRE2_SIZE * found = pcre2_get_ovector_pointer(data);
+    if (found[1] <= at) {
+      break;
+    }
+    spans[2 * count] = found[0];
+    spans[2 * count + 1] = found[1];
+    count++;
+    at = found[1];
+  }
+  printf("all %zu", count);
+  for (size_t i = 0; i < count; i++) {
+    printf(" %zu:%zu", spans[2 * i], spans[2 * i + 1]);
+  }
+  printf("\n");
+  pcre2_match_data_free(data);
+}
+
 int main(int argc, char ** argv) {
   static char line[3 * (MAX_PATTERN + MAX_SUBJECT) + 64];
   static char pattern[MAX_PATTERN];
@@ -242,6 +279,7 @@ int main(int argc, char ** argv) {
 
   int replacing = argc > 1 && strcmp(argv[1], "replace") == 0;
   int tracing = argc > 1 && strcmp(argv[1], "callout") == 0;
+  int finding_all = argc > 1 && strcmp(argv[1], "all") == 0;
   static Trace trace;
 
   fprintf(stderr, "pcre2 %d.%d\n", PCRE2_MAJOR, PCRE2_MINOR);
@@ -300,6 +338,13 @@ int main(int argc, char ** argv) {
 
     if (replacing) {
       do_replace(code, subject, subject_length, template, template_length);
+      fflush(stdout);
+      pcre2_code_free(code);
+      continue;
+    }
+
+    if (finding_all) {
+      do_find_all(code, subject, subject_length);
       fflush(stdout);
       pcre2_code_free(code);
       continue;

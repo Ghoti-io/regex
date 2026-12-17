@@ -265,6 +265,12 @@ Five operations, all compile-time ([design.md](design.md) §5.2):
   than one UTF-16 code unit or maps a non-ASCII code point into ASCII.
   ECMAScript is the only dialect with this rule, and it is the rule under
   which JavaScript's `/[a-z]/i` does not match `ſ` while `/[a-z]/iu` does.
+- **Java, .NET and Python orbits.** Three more orbit tables, for the
+  references that fold by a rule of their own (dialects.md §5.8): Java groups
+  by `toLowerCase(toUpperCase(c))`, .NET by the simple lowercase mapping
+  within the basic plane with U+0130 left out, and Python is simple folding
+  with `i`, `I`, U+0130 and U+0131 joined. Generated with the others, so they
+  move with the pinned Unicode version.
 
 - **`fold_full(cp, out)`**: `CaseFolding.txt` status F where there is one
   and the simple fold otherwise, so the answer is one to three code points

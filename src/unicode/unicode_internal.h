@@ -480,6 +480,21 @@ typedef enum {
    * orbit table.
    */
   GRX_FOLD_LOWERCASE,
+  /**
+   * The JDK under UNICODE_CASE: equality of `toLowerCase(toUpperCase(c))`.
+   *
+   * What it relates a run of literals and a backreference by. A literal
+   * *alone* and a class *range* each compare differently, which is
+   * grx_unicode_orbit_alone() and grx_charclass_fold_item().
+   */
+  GRX_FOLD_JAVA,
+  /**
+   * .NET's IgnoreCase: equality of the simple lowercase mapping over UTF-16
+   * units, so nothing above U+FFFF folds, and U+0130 is left alone.
+   */
+  GRX_FOLD_DOTNET,
+  /** Python's `re`: simple folding, with `i`, `I`, U+0130 and U+0131 one. */
+  GRX_FOLD_PYTHON,
   GRX_FOLD_COUNT       ///< Closes the enum; not a folding.
 } GRX_FoldKind;
 
@@ -496,6 +511,23 @@ typedef enum {
  * @return The number of members written, at least 1.
  */
 size_t grx_unicode_orbit(GRX_FoldKind kind, uint32_t codepoint,
+    uint32_t out[GRX_FOLD_ORBIT_MAX]);
+
+/**
+ * @brief grx_unicode_orbit() for a character that stands alone.
+ *
+ * A literal that is not part of a run, or a single character named in a
+ * class. Only the JDK tells the two apart: it leaves a character whose
+ * uppercase and folded forms coincide matching nothing but itself, so
+ * `(?iu)ß` does not match U+1E9E where `(?iu)aß` does.
+ *
+ * @param kind Which folding.
+ * @param codepoint The code point.
+ * @param out Receives the members, ascending. Required, with room for
+ *   @ref GRX_FOLD_ORBIT_MAX.
+ * @return The number of members written, at least 1.
+ */
+size_t grx_unicode_orbit_alone(GRX_FoldKind kind, uint32_t codepoint,
     uint32_t out[GRX_FOLD_ORBIT_MAX]);
 
 /**

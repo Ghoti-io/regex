@@ -919,7 +919,7 @@ $(APP_DIR)/tools/%$(EXE_EXTENSION): tools/jsonschema/%.c \
 .PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
 	check-programs \
 	check-oracle-properties check-oracle-numeric-properties \
-	check-oracle-folds check-oracle-backref-folds \
+	check-oracle-folds check-oracle-backref-folds check-oracle-literal-folds \
 	check-vim-widths check-vim-classes check-vim-sets \
 	check-oracle-string-properties check-oracle-posix check-oracle-sed \
 	check-oracle-exclusions check-oracle-determinism \
@@ -1156,7 +1156,7 @@ oracle-clean:
 check-oracles: ## Run every differential check against the reference implementation
 check-oracles: check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-properties \
 	check-oracle-numeric-properties check-oracle-string-properties \
-	check-oracle-folds check-oracle-backref-folds \
+	check-oracle-folds check-oracle-backref-folds check-oracle-literal-folds \
 	check-vim-widths check-vim-classes check-vim-sets \
 	check-oracle-posix check-oracle-submatch \
 	check-oracle-perl check-oracle-perl-syntax check-oracle-python \
@@ -1271,6 +1271,16 @@ check-oracle-backref-folds: $(TOOLS)
 	@$(REQUIRE_PYTHON3)
 	$(call run-oracle,node$(comma)perl$(comma)python$(comma)pcre2$(comma)glibc,python3 tools/oracle/backref_fold_diff.py \
 		--driver $(APP_DIR)/tools/grx_match$(EXE_EXTENSION))
+
+check-oracle-literal-folds: ## Compare each dialect's whole caseless relation
+# Every cased character against every other, as a literal, a literal in a run,
+# a class, a range, a negated class and a backreference, against the reference
+# of each dialect. Minutes, mostly Vim's.
+check-oracle-literal-folds: $(TOOLS)
+	@$(REQUIRE_PYTHON3)
+	$(call run-oracle,node$(comma)perl$(comma)python$(comma)pcre2$(comma)glibc$(comma)java25$(comma)dotnet$(comma)vim$(comma)go$(comma)rust,python3 tools/oracle/literal_fold_diff.py \
+		--driver $(APP_DIR)/tools/grx_match$(EXE_EXTENSION) \
+		--orbits $(APP_DIR)/tools/grx_folds$(EXE_EXTENSION))
 
 check-oracle-numeric-properties: ## Compare the Numeric_Value tables against perl
 check-oracle-numeric-properties: $(TOOLS)
