@@ -817,7 +817,36 @@ typedef struct GRX_Quantifier {
    * for.
    */
   GRX_RepeatMode mode;
+  /**
+   * A bound as written is GRX_REPEAT_INF or more, which no field here can
+   * hold. The shared parser refuses it whatever the limits say: keeping the
+   * low bits would compile a different pattern, and keeping GRX_REPEAT_INF
+   * would compile an unbounded one.
+   */
+  int too_large;
+  /**
+   * The bounds are out of order although `min > max` cannot show it, because
+   * both were too large to hold. ECMAScript makes `{m,n}` with `m > n` a
+   * SyntaxError whatever their size.
+   */
+  int out_of_order;
 } GRX_Quantifier;
+
+/**
+ * @brief Read a repetition count of any length.
+ *
+ * Every digit is consumed. A reader that stops part way through leaves a
+ * count that is either reduced modulo 2^32 or left as literal text, and both
+ * compile a pattern nobody wrote.
+ *
+ * @param text The first digit.
+ * @param length Bytes available from there.
+ * @param out_value Receives the value, or GRX_REPEAT_INF for any count that
+ *   large or larger.
+ * @return The number of digits read, 0 if the text does not begin with one.
+ */
+size_t grx_parse_repeat_count(
+    const char * text, size_t length, uint32_t * out_value);
 
 /**
  * @brief What a group opener turned out to be.

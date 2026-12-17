@@ -684,6 +684,27 @@ TEST(Subst, LimitsReachReplaceAndSplit) {
   }
 }
 
+// `\g<N>` wrapped at 2^32, so `\g<4294967297>` was group one. CPython calls it
+// an invalid group reference.
+TEST(Subst, ALongGroupNumberDoesNotWrap) {
+  GRX_Regex * regex = nullptr;
+  ASSERT_EQ(grx_regex_compile_with_allocator("(a)", 3, GRX_SYNTAX_PYTHON, 0,
+                nullptr, nullptr, nullptr, &regex),
+      GRX_OK);
+  for (const char * replacement : {"\\g<4294967297>", "\\g<4294967296>",
+           "\\g<18446744073709551617>"}) {
+    GRX_Error error;
+    grx_error_clear(&error);
+    GRX_Text out = {};
+    EXPECT_EQ(grx_regex_replace(regex, "a", 1, replacement,
+                  std::strlen(replacement), GRX_REPLACE_NONE, nullptr, nullptr,
+                  &error, &out),
+        GRX_ERR_SYNTAX) << replacement;
+    EXPECT_EQ(error.diag, GRX_DIAG_TEMPLATE_UNKNOWN_GROUP) << replacement;
+  }
+  grx_regex_free(regex);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

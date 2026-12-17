@@ -2273,7 +2273,7 @@ static GRX_Result gen_backref(Codegen * codegen, const GRX_IRNode * node) {
 
   uint32_t index = GRX_INDEX_NONE;
   GRX_Result result = emit(codegen, GRX_OP_BACKREF, node->backref_unset,
-      operand, (node->flags & GRX_IR_CASELESS) ? 1u : 0u, node, &index);
+      operand, (node->flags & GRX_IR_CASELESS) ? node->backref_fold : 0u, node, &index);
   if (result != GRX_OK) {
     return result;
   }

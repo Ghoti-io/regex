@@ -1819,6 +1819,23 @@ static GRX_Result es_group_open(GRX_Parser * parser, GRX_GroupOpen * out) {
 // Quantifiers and literals
 // --------------------------------------------------------------------------
 
+/** Whether the first run of decimal digits is the larger number. */
+static int digits_greater(
+    const char * a, size_t a_length, const char * b, size_t b_length) {
+  while (a_length && *a == '0') {
+    a++;
+    a_length--;
+  }
+  while (b_length && *b == '0') {
+    b++;
+    b_length--;
+  }
+  if (a_length != b_length) {
+    return a_length > b_length;
+  }
+  return memcmp(a, b, a_length) > 0;
+}
+
 /**
  * Read a `{m,n}` quantifier, the `{` already consumed.
  *
@@ -1833,29 +1850,22 @@ static GRX_Result es_brace_quantifier(
   out->min = 0;
   out->max = GRX_REPEAT_INF;
 
-  size_t scan = 0;
-  uint64_t min = 0;
-  size_t min_digits = 0;
-  while (is_decimal(byte_at(parser, scan)) && min < 0xFFFFFFFFu) {
-    min = min * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-    scan++;
-    min_digits++;
-  }
+  const char * text = parser->text + parser->position;
+  size_t length = parser->length - parser->position;
+  uint32_t min = 0;
+  size_t min_digits = grx_parse_repeat_count(text, length, &min);
+  size_t scan = min_digits;
 
-  uint64_t max = min;
+  uint32_t max = min;
+  size_t max_at = 0;
+  size_t max_digits = 0;
   int unbounded = 0;
   if (min_digits && byte_at(parser, scan) == ',') {
     scan++;
-    if (is_decimal(byte_at(parser, scan))) {
-      max = 0;
-      while (is_decimal(byte_at(parser, scan)) && max < 0xFFFFFFFFu) {
-        max = max * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-        scan++;
-      }
-    }
-    else {
-      unbounded = 1;
-    }
+    max_at = scan;
+    max_digits = grx_parse_repeat_count(text + scan, length - scan, &max);
+    scan += max_digits;
+    unbounded = !max_digits;
   }
 
   if (!min_digits || byte_at(parser, scan) != '}') {
@@ -1868,8 +1878,16 @@ static GRX_Result es_brace_quantifier(
 
   parser->position += scan + 1;
   out->is_quantifier = 1;
-  out->min = (uint32_t)min;
-  out->max = unbounded ? GRX_REPEAT_INF : (uint32_t)max;
+  out->min = min;
+  out->max = unbounded ? GRX_REPEAT_INF : max;
+  if (min == GRX_REPEAT_INF || (max_digits && max == GRX_REPEAT_INF)) {
+    out->too_large = 1;
+    // Two counts both past what a field holds compare equal, and the early
+    // error is about the numbers written.
+    out->out_of_order = min == GRX_REPEAT_INF && max_digits
+        && max == GRX_REPEAT_INF
+        && digits_greater(text, min_digits, text + max_at, max_digits);
+  }
   return GRX_OK;
 }
 
@@ -1885,7 +1903,7 @@ static GRX_Result es_literal_atom(GRX_Parser * parser, uint32_t codepoint,
       // quantifier. `/{2,3}/` is a SyntaxError in Node even without `u`,
       // because the brace does begin one and there is nothing to repeat.
       size_t resume = parser->position;
-      GRX_Quantifier probe = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+      GRX_Quantifier probe = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
       GRX_Result result = es_brace_quantifier(parser, &probe);
       parser->position = resume;
       if (result != GRX_OK) {

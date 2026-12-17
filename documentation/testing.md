@@ -691,6 +691,15 @@ The prints carry each set's size as well as its disagreement count, because a
 set that collapsed to nothing would report zero disagreements if the
 reference collapsed with it, and a bare 0 cannot be told from that.
 
+### The caseless backreference check
+
+`make check-oracle-backref-folds` asks Node, Perl, CPython, PCRE2 and glibc,
+beside this library, whether `(.)\1` accepts each ordered pair of characters
+that any case mapping links, under each dialect's caseless modes, and for
+Perl the sequences only full folding can relate. The partition check below
+cannot stand in for it: it compares tables, and several engines compare a
+backreference by a rule of its own rather than by the one their literals use.
+
 ### The case-fold orbit check
 
 `make check-oracle-folds` compares the fold table as a **partition**: not

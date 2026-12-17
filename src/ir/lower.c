@@ -3021,6 +3021,14 @@ static GRX_Result lower_backref(
     // place folding survives lowering, because what a backreference matches
     // is not known until the match runs.
     backref->flags |= GRX_IR_CASELESS;
+    // Which folding is the one in force here, the dialect's and the inline
+    // flags' both: the comparison is made at match time and has nothing
+    // else to go by.
+    GRX_FoldKind kind = low->fold;
+    if (kind == GRX_FOLD_SIMPLE && low->profile.backref_compares_lowercase) {
+      kind = GRX_FOLD_LOWERCASE;
+    }
+    backref->backref_fold = (uint8_t)kind;
   }
   return GRX_OK;
 }

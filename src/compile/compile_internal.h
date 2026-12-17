@@ -138,7 +138,7 @@ int grx_byte_ranges_from_set(
  * | RESET | first capture slot | one past the last | - |
  * | RESET_STALE | the register holding this iteration's start | one group's first slot | - |
  * | PROGRESS_CHECK | register | continuation when the loop must exit | GRX_EmptyLoopMode |
- * | BACKREF | group number | - | GRX_BackrefUnsetMode |
+ * | BACKREF | group number | GRX_FoldKind, 0 if cased | GRX_BackrefUnsetMode |
  * | LOOK | operand selected by mode and policy | continuation after the body; with GRX_INST_COND_ELSE, the first of two jumps | GRX_LookKind |
  * | ATOMIC_BEGIN | matching ATOMIC_END | - | - |
  * | ATOMIC_END | - | - | - |

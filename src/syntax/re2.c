@@ -1556,32 +1556,20 @@ static GRX_Result re2_brace_quantifier(
     GRX_Parser * parser, GRX_Quantifier * out_quantifier) {
   size_t start = parser->position - 1; // The `{`.
   size_t scan = parser->position;
-  uint64_t min = 0;
-  size_t digits = 0;
+  uint32_t min = 0;
+  size_t digits = grx_parse_repeat_count(
+      parser->text + scan, parser->length - scan, &min);
+  scan += digits;
 
-  while (scan < parser->length && is_decimal(parser->text[scan])) {
-    min = min * 10 + (uint64_t)(parser->text[scan] - '0');
-    if (min > 0xFFFFFFFFu) {
-      min = 0xFFFFFFFFu;
-    }
-    scan++;
-    digits++;
-  }
-
-  uint64_t max = min;
+  uint32_t max = min;
+  size_t high_digits = 0;
   int open_ended = 0;
   if (scan < parser->length && parser->text[scan] == ',') {
     scan++;
-    size_t high_digits = 0;
-    uint64_t high = 0;
-    while (scan < parser->length && is_decimal(parser->text[scan])) {
-      high = high * 10 + (uint64_t)(parser->text[scan] - '0');
-      if (high > 0xFFFFFFFFu) {
-        high = 0xFFFFFFFFu;
-      }
-      scan++;
-      high_digits++;
-    }
+    uint32_t high = 0;
+    high_digits = grx_parse_repeat_count(
+        parser->text + scan, parser->length - scan, &high);
+    scan += high_digits;
     if (high_digits) {
       max = high;
     }
@@ -1612,8 +1600,10 @@ static GRX_Result re2_brace_quantifier(
   // GRX_SyntaxSpec::allow_impossible_repeat. Saying it again would put one
   // rule in two places.
 
-  out_quantifier->min = (uint32_t)min;
-  out_quantifier->max = open_ended ? GRX_REPEAT_INF : (uint32_t)max;
+  out_quantifier->min = min;
+  out_quantifier->max = open_ended ? GRX_REPEAT_INF : max;
+  out_quantifier->too_large
+      = min == GRX_REPEAT_INF || (high_digits && max == GRX_REPEAT_INF);
   out_quantifier->is_quantifier = 1;
   return GRX_OK;
 }

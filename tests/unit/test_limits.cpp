@@ -367,6 +367,102 @@ TEST(Limits, TheCostliestRealPatternIsWellInsideTheProgramLimit) {
   grx_regex_free(regex);
 }
 
+namespace {
+
+/** What compiling says, at the default limits or with max_repeat_count. */
+GRX_Diag refusal_of(GRX_Syntax syntax, const std::string & pattern,
+    size_t max_repeat_count = 65536, uint32_t options = 0) {
+  GRX_Limits limits;
+  grx_limits_default(&limits);
+  limits.max_repeat_count = max_repeat_count;
+  GRX_Error error;
+  grx_error_clear(&error);
+  GRX_Regex * regex = nullptr;
+  GRX_Result result = grx_regex_compile_with_allocator(pattern.data(),
+      pattern.size(), syntax, options, &limits, nullptr, &error, &regex);
+  grx_regex_free(regex);
+  return result == GRX_OK ? GRX_DIAG_NONE : error.diag;
+}
+
+} // namespace
+
+// A count of 2^32 or more was reduced modulo 2^32, which put it past
+// max_repeat_count: `a{4294967297}` was `a{1}`.
+TEST(Limits, ARepeatCountNeverWraps) {
+  for (const char * pattern : {"a{4294967295}", "a{4294967296}",
+           "a{4294967297}", "a{4294967297,}", "a{4294967296,}",
+           "a{0,4294967295}", "a{0,4294967296}", "a{1,4294967297}",
+           "a{18446744073709551617}", "^a{0,9007199254740993}$",
+           "a{99999999999999999999,}"}) {
+    for (uint32_t options : {0u, static_cast<uint32_t>(GRX_OPT_UTF)}) {
+      // Refused at the default, and with no limit at all, since there is
+      // nothing to hold the number in.
+      EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT, pattern, 65536, options),
+          GRX_DIAG_LIMIT_REPEAT_COUNT) << pattern;
+      EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT, pattern, 0, options),
+          GRX_DIAG_LIMIT_REPEAT_COUNT) << pattern;
+    }
+  }
+}
+
+// The order of two bounds is an early error whatever their size.
+TEST(Limits, OutOfOrderCountsAreASyntaxErrorAtAnySize) {
+  for (const char * pattern : {"a{99999999999999999999,1}",
+           "a{18446744073709551617,18446744073709551616}",
+           "a{4294967297,4294967296}", "a{10000000000,09999999999}"}) {
+    EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT, pattern),
+        GRX_DIAG_QUANTIFIER_OUT_OF_ORDER) << pattern;
+  }
+  // In order, and too large: a limit and not a syntax error.
+  EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT,
+                "a{000018446744073709551616,18446744073709551617}"),
+      GRX_DIAG_LIMIT_REPEAT_COUNT);
+}
+
+// `{n,}` has no upper bound for max_repeat_count to see, and `n` is what is
+// copied.
+TEST(Limits, TheLowerBoundIsHeldToTheRepeatCountToo) {
+  EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT, "a{101,}", 100),
+      GRX_DIAG_LIMIT_REPEAT_COUNT);
+  EXPECT_EQ(refusal_of(GRX_SYNTAX_ECMASCRIPT, "a{100,}", 100), GRX_DIAG_NONE);
+}
+
+// Every dialect's reader, not ECMAScript's alone: a long count is refused and
+// is never left as literal text or cut to its low bits.
+TEST(Limits, NoDialectWrapsOrRereadsALongRepeatCount) {
+  const GRX_Syntax braced[] = {GRX_SYNTAX_ECMASCRIPT, GRX_SYNTAX_PERL,
+      GRX_SYNTAX_PCRE, GRX_SYNTAX_PYTHON, GRX_SYNTAX_JAVA, GRX_SYNTAX_DOTNET,
+      GRX_SYNTAX_RE2, GRX_SYNTAX_RUST, GRX_SYNTAX_POSIX_ERE,
+      GRX_SYNTAX_GNU_ERE, GRX_SYNTAX_IREGEXP};
+  for (GRX_Syntax syntax : braced) {
+    for (const char * pattern : {"a{4294967295}", "a{4294967297}",
+             "a{99999999999}", "a{0,4294967295}", "a{0,99999999999}",
+             "a{99999999999,}", "a{18446744073709551617}"}) {
+      EXPECT_NE(refusal_of(syntax, pattern, 0), GRX_DIAG_NONE)
+          << grx_syntax_name(syntax) << " " << pattern;
+    }
+  }
+  for (const char * pattern : {"a\\{4294967297\\}", "a\\{99999999999\\}"}) {
+    EXPECT_NE(refusal_of(GRX_SYNTAX_POSIX_BRE, pattern, 0), GRX_DIAG_NONE);
+    EXPECT_NE(refusal_of(GRX_SYNTAX_GNU_BRE, pattern, 0), GRX_DIAG_NONE);
+    EXPECT_NE(refusal_of(GRX_SYNTAX_VIM_BACKTRACK, pattern, 0),
+        GRX_DIAG_NONE);
+  }
+}
+
+// PCRE2's `(?(VERSION>=` numbers: error 179 past 1000, and no wrapping back
+// to a version this library claims to be at least.
+TEST(Limits, ALongVersionNumberDoesNotWrap) {
+  EXPECT_EQ(refusal_of(GRX_SYNTAX_PCRE, "(?(VERSION>=1000)y|n)"),
+      GRX_DIAG_NONE);
+  for (const char * pattern : {"(?(VERSION>=1001)y|n)",
+           "(?(VERSION>=4294967306)y|n)", "(?(VERSION=4294967306.46)y|n)",
+           "(?(VERSION>=10.4294967297)y|n)"}) {
+    EXPECT_EQ(refusal_of(GRX_SYNTAX_PCRE, pattern),
+        GRX_DIAG_INVALID_CONDITION) << pattern;
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

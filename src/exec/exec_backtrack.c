@@ -1700,6 +1700,68 @@ static int backref_complete(Backtrack * bt, const GRX_Inst * inst, size_t width,
   return bt->failure == GRX_OK;
 }
 
+/** One side of a full-fold comparison: a run of the subject, read folded. */
+typedef struct {
+  size_t at;      ///< Where the next character is read from.
+  size_t used;    ///< Code points of `folded` already compared.
+  size_t count;   ///< Code points in `folded`.
+  uint32_t folded[GRX_FULL_FOLD_MAX];
+} FoldedRun;
+
+/**
+ * The next folded code point of a run, in the direction the body runs, and
+ * zero where the subject has no further character.
+ */
+static int folded_next(const Backtrack * bt, FoldedRun * run,
+    GRX_FoldKind fold, int reverse, uint32_t * out_codepoint) {
+  if (run->used == run->count) {
+    uint32_t codepoint = 0;
+    size_t width = 0;
+    if (reverse ? !read_backward(bt, run->at, &codepoint, &width)
+                : !read_forward(bt, run->at, &codepoint, &width)) {
+      return 0;
+    }
+    run->at = reverse ? run->at - width : run->at + width;
+    run->count = grx_unicode_fold_sequence(fold, codepoint, run->folded);
+    run->used = 0;
+  }
+  size_t index = reverse ? run->count - 1 - run->used : run->used;
+  run->used++;
+  *out_codepoint = run->folded[index];
+  return 1;
+}
+
+/**
+ * A backreference under full case folding, where `ß` is "ss" on either
+ * side.
+ *
+ * The two runs are compared as folded strings, and the match must end where
+ * a character of the subject ends: "s" is not matched by half of an eszett.
+ */
+static int backref_matches_full(const Backtrack * bt, GRX_FoldKind fold,
+    size_t from, size_t to, size_t position, int reverse,
+    size_t * out_width) {
+  FoldedRun source = {.at = reverse ? to : from};
+  FoldedRun target = {.at = position};
+  size_t end = reverse ? from : to;
+  while (source.used < source.count
+      || (reverse ? source.at > end : source.at < end)) {
+    uint32_t wanted = 0;
+    uint32_t found = 0;
+    if (!folded_next(bt, &source, fold, reverse, &wanted)
+        || !folded_next(bt, &target, fold, reverse, &found)
+        || wanted != found) {
+      return 0;
+    }
+  }
+  if (target.used < target.count) {
+    return 0;
+  }
+
+  *out_width = reverse ? position - target.at : target.at - position;
+  return 1;
+}
+
 static int backref_matches(const Backtrack * bt, const GRX_Inst * inst,
     size_t position, int reverse, size_t * out_width) {
   uint32_t group = (inst->flags & GRX_INST_AMBIGUOUS_REF)
@@ -1770,47 +1832,35 @@ static int backref_matches(const Backtrack * bt, const GRX_Inst * inst,
   // The caseless comparison walks both runs a character at a time, in the
   // direction the body runs. A folded comparison cannot be done on bytes,
   // because two runs that fold alike may have different lengths.
-  if (reverse) {
-    size_t source = to;
-    size_t target = position;
-    while (source > from) {
-      uint32_t wanted = 0;
-      uint32_t found = 0;
-      size_t source_width = 0;
-      size_t target_width = 0;
-      if (!read_backward(bt, source, &wanted, &source_width)
-          || !read_backward(bt, target, &found, &target_width)) {
-        return 0;
-      }
-      if (grx_unicode_fold_simple(wanted) != grx_unicode_fold_simple(found)) {
-        return 0;
-      }
-      source -= source_width;
-      target -= target_width;
-    }
-    *out_width = position - target;
-    return 1;
+  GRX_FoldKind fold = (GRX_FoldKind)inst->y;
+  if (fold == GRX_FOLD_FULL || fold == GRX_FOLD_FULL_ASCII_APART) {
+    return backref_matches_full(
+        bt, fold, from, to, position, reverse, out_width);
   }
 
-  size_t source = from;
+  size_t source = reverse ? to : from;
+  size_t end = reverse ? from : to;
   size_t target = position;
-  while (source < to) {
+  while (reverse ? source > end : source < end) {
     uint32_t wanted = 0;
     uint32_t found = 0;
     size_t source_width = 0;
     size_t target_width = 0;
-    if (!read_forward(bt, source, &wanted, &source_width)
-        || !read_forward(bt, target, &found, &target_width)) {
+    if (reverse
+            ? !read_backward(bt, source, &wanted, &source_width)
+                || !read_backward(bt, target, &found, &target_width)
+            : !read_forward(bt, source, &wanted, &source_width)
+                || !read_forward(bt, target, &found, &target_width)) {
       return 0;
     }
-    if (grx_unicode_fold_simple(wanted) != grx_unicode_fold_simple(found)) {
+    if (!grx_unicode_fold_same(fold, wanted, found)) {
       return 0;
     }
-    source += source_width;
-    target += target_width;
+    source = reverse ? source - source_width : source + source_width;
+    target = reverse ? target - target_width : target + target_width;
   }
 
-  *out_width = target - position;
+  *out_width = reverse ? position - target : target - position;
   return 1;
 }
 

@@ -608,6 +608,38 @@ static void prescan(GRX_Parser * parser) {
 
 // Forward declaration: parse_quantifier() and the alternation both use it.
 
+size_t grx_parse_repeat_count(
+    const char * text, size_t length, uint32_t * out_value) {
+  uint64_t value = 0;
+  size_t digits = 0;
+  while (digits < length && text[digits] >= '0' && text[digits] <= '9') {
+    value = value * 10 + (uint64_t)(text[digits] - '0');
+    if (value > GRX_REPEAT_INF) {
+      value = GRX_REPEAT_INF;
+    }
+    digits++;
+  }
+  *out_value = (uint32_t)value;
+  return digits;
+}
+
+/**
+ * Whether a quantifier's bounds are ones this library will not compile.
+ *
+ * Both bounds are held to GRX_Limits::max_repeat_count: `{n,}` has no upper
+ * one, and the lower one is what gets copied.
+ */
+static int repeat_is_refused(
+    const GRX_Parser * parser, const GRX_Quantifier * bounds) {
+  size_t limit = parser->limits->max_repeat_count;
+  if (bounds->too_large) {
+    return 1;
+  }
+  return limit
+      && (bounds->min > limit
+          || (bounds->max != GRX_REPEAT_INF && bounds->max > limit));
+}
+
 /**
  * Read `*`, `+`, `?` or `{m,n}` and the lazy or possessive suffix, and wrap
  * `atom` in a repeat node.
@@ -660,7 +692,7 @@ static GRX_Result parse_quantifier(
   // of putting the hook here rather than giving the dialect a second
   // parse_term().
   if (parser->frontend->read_repeat) {
-    GRX_Quantifier repeat_read = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+    GRX_Quantifier repeat_read = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
     GRX_Result read = parser->frontend->read_repeat(parser, &repeat_read);
     if (read != GRX_OK) {
       return read;
@@ -668,14 +700,12 @@ static GRX_Result parse_quantifier(
     if (!repeat_read.is_quantifier) {
       return GRX_OK;
     }
-    if (repeat_read.min > repeat_read.max
+    if ((repeat_read.out_of_order || repeat_read.min > repeat_read.max)
         && !parser->spec.allow_impossible_repeat) {
       return grx_parse_fail(parser, GRX_DIAG_QUANTIFIER_OUT_OF_ORDER, start,
           parser->position - start);
     }
-    if (parser->limits->max_repeat_count
-        && (repeat_read.max != GRX_REPEAT_INF
-            && repeat_read.max > parser->limits->max_repeat_count)) {
+    if (repeat_is_refused(parser, &repeat_read)) {
       return grx_parse_fail(parser, GRX_DIAG_LIMIT_REPEAT_COUNT, start,
           parser->position - start);
     }
@@ -702,7 +732,7 @@ static GRX_Result parse_quantifier(
       return GRX_OK;
     }
     parser->position += operator_width(parser, '{');
-    GRX_Quantifier bounds = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+    GRX_Quantifier bounds = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
     GRX_Result result
         = parser->frontend->brace_quantifier(parser, &bounds);
     if (result != GRX_OK) {
@@ -714,13 +744,12 @@ static GRX_Result parse_quantifier(
       parser->position = start;
       return GRX_OK;
     }
-    if (bounds.min > bounds.max && !parser->spec.allow_impossible_repeat) {
+    if ((bounds.out_of_order || bounds.min > bounds.max)
+        && !parser->spec.allow_impossible_repeat) {
       return grx_parse_fail(parser, GRX_DIAG_QUANTIFIER_OUT_OF_ORDER, start,
           parser->position - start);
     }
-    if (parser->limits->max_repeat_count
-        && (bounds.max != GRX_REPEAT_INF
-            && bounds.max > parser->limits->max_repeat_count)) {
+    if (repeat_is_refused(parser, &bounds)) {
       return grx_parse_fail(parser, GRX_DIAG_LIMIT_REPEAT_COUNT, start,
           parser->position - start);
     }
@@ -1075,7 +1104,7 @@ static GRX_Result parse_term(GRX_Parser * parser, uint32_t * out_node) {
     while (!in_quote(parser) && at_operator(parser, '{')) {
       size_t brace = parser->position;
       parser->position += operator_width(parser, '{');
-      GRX_Quantifier dropped = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+      GRX_Quantifier dropped = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
       GRX_Result read = parser->frontend->brace_quantifier(parser, &dropped);
       if (read != GRX_OK) {
         return read;

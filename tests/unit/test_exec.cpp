@@ -976,3 +976,113 @@ TEST(Exec, ADuplicatedEcmaScriptNameResolvesToWhicheverBranchRan) {
   EXPECT_EQ(es_group("(?<n>a)\\k<n>|(?<n>b)\\k<n>", "bb"), "0-2");
   EXPECT_EQ(es_group("(?<n>a)\\k<n>|(?<n>b)\\k<n>", "ab"), "nomatch");
 }
+
+namespace {
+
+/** Whether `pattern`, with the dialect's flag letters, matches in `subject`. */
+bool finds(GRX_Syntax syntax, const std::string & pattern,
+    const std::string & flags, const std::string & subject,
+    uint32_t extra = 0) {
+  uint32_t options = 0;
+  EXPECT_EQ(grx_options_parse(syntax, flags.c_str(), &options, nullptr),
+      GRX_OK) << flags;
+  GRX_Regex * regex = nullptr;
+  EXPECT_EQ(grx_regex_compile_with_allocator(pattern.data(), pattern.size(),
+                syntax, options | extra, nullptr, nullptr, nullptr, &regex),
+      GRX_OK) << pattern;
+  if (!regex) {
+    return false;
+  }
+  int matched = 0;
+  EXPECT_EQ(grx_regex_search(regex, subject.data(), subject.size(), 0,
+                GRX_ENGINE_AUTO, nullptr, nullptr, &matched),
+      GRX_OK) << pattern;
+  grx_regex_free(regex);
+  return matched != 0;
+}
+
+const char * const KELVIN = "\u212A";  // U+212A KELVIN SIGN
+const char * const LONG_S = "\u017F";
+const char * const SHARP_S = "\u00DF";
+
+} // namespace
+
+// Without `u`, ECMA-262 22.2.2.7.2 compares a backreference by Canonicalize,
+// which is toUpperCase and never maps a non-ASCII character to ASCII.
+TEST(CaselessBackreference, EcmascriptWithoutUIsCanonicalize) {
+  const GRX_Syntax es = GRX_SYNTAX_ECMASCRIPT;
+  const std::string k = KELVIN;
+  for (const std::string & subject : {"K" + k, "s" + std::string(LONG_S),
+           std::string(SHARP_S) + "\u1E9E", std::string("\u03A9\u2126"),
+           std::string("\U00010400\U00010428")}) {
+    EXPECT_FALSE(finds(es, "(.)\\1", "i", subject)) << subject;
+  }
+  EXPECT_FALSE(finds(es, "(?i:(.)\\1)", "", "K" + k));
+  EXPECT_FALSE(finds(es, "(?<n>.)\\k<n>", "i", "K" + k));
+  EXPECT_FALSE(finds(es, "(?<=\\1(.))x", "i", "K" + k + "x"));
+  // With `u` it is simple case folding, which does relate them.
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "iu", "K" + k));
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "iu", "\U00010400\U00010428"));
+  // What Canonicalize relates is still related, across UTF-8 widths too.
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "i", "aA"));
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "i", "\u023A\u2C65"));
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "i", "\u2C65\u023A"));
+  EXPECT_TRUE(finds(es, "(?<=^\\1(.))x", "i", "\u023A\u2C65x"));
+}
+
+// Where the dialect folds only ASCII, so does its backreference.
+TEST(CaselessBackreference, AnAsciiFoldingDialectFoldsOnlyAscii) {
+  const uint32_t posix = GRX_OPT_CASELESS;
+  EXPECT_TRUE(
+      finds(GRX_SYNTAX_POSIX_BRE, "^\\(.\\)\\1$", "", "aA", posix));
+  EXPECT_FALSE(finds(GRX_SYNTAX_POSIX_BRE, "^\\(.\\)\\1$", "",
+      "\u00E9\u00C9", posix | GRX_OPT_UTF));
+  EXPECT_FALSE(finds(GRX_SYNTAX_PCRE, "^(.)\\1$", "i", "\xE9\xC9"));
+  EXPECT_TRUE(finds(GRX_SYNTAX_PCRE, "^(.)\\1$", "i", "\u00E9\u00C9",
+      GRX_OPT_UTF));
+  EXPECT_FALSE(finds(GRX_SYNTAX_JAVA, "^(.)\\1$", "i", "\u00E9\u00C9"));
+  EXPECT_TRUE(finds(GRX_SYNTAX_JAVA, "^(.)\\1$", "iu", "\u00E9\u00C9"));
+  EXPECT_FALSE(finds(GRX_SYNTAX_PYTHON, "(?a)^(.)\\1$", "i", "\u00E9\u00C9"));
+}
+
+// CPython compares a backreference by the lowercase mapping, though its
+// literals fold: `s` matches U+017F and `(.)\1` does not.
+TEST(CaselessBackreference, PythonComparesLowercase) {
+  const std::string long_s = LONG_S;
+  EXPECT_TRUE(finds(GRX_SYNTAX_PYTHON, "^s$", "i", long_s));
+  EXPECT_FALSE(finds(GRX_SYNTAX_PYTHON, "^(.)\\1$", "i", "s" + long_s));
+  EXPECT_FALSE(finds(GRX_SYNTAX_PYTHON, "^(.)\\1$", "i", "\u00B5\u03BC"));
+  EXPECT_TRUE(finds(GRX_SYNTAX_PYTHON, "^(.)\\1$", "i", "I\u0130"));
+  EXPECT_TRUE(finds(GRX_SYNTAX_PYTHON, "^(.)\\1$", "i", "aA"));
+}
+
+// Perl's `/i` is full case folding in a backreference as in a literal.
+TEST(CaselessBackreference, PerlFoldsFully) {
+  const GRX_Syntax perl = GRX_SYNTAX_PERL;
+  const std::string sharp = SHARP_S;
+  EXPECT_TRUE(finds(perl, "^(ss)\\1$", "i", "ss" + sharp));
+  EXPECT_TRUE(finds(perl, "^(" + sharp + ")\\1$", "i", sharp + "ss"));
+  EXPECT_TRUE(finds(perl, "^(.)\\1$", "i", sharp + "SS"));
+  EXPECT_TRUE(finds(perl, "^(..)\\1$", "i", "ss" + sharp));
+  EXPECT_TRUE(finds(perl, "^(ff)\\1$", "i", "ff\uFB00"));
+  EXPECT_TRUE(finds(perl, "^(.)\\1$", "i", "\uFB00FF"));
+  // Half of an eszett is not a character.
+  EXPECT_FALSE(finds(perl, "^(s)\\1", "i", "s" + sharp));
+  EXPECT_FALSE(finds(perl, "^(s)\\1$", "i", sharp));
+  // `/aa` takes no fold that crosses U+0080.
+  EXPECT_FALSE(finds(perl, "^(ss)\\1$", "iaa", "ss" + sharp));
+  EXPECT_FALSE(finds(perl, "^(.)\\1$", "iaa", std::string("s") + LONG_S));
+  EXPECT_TRUE(finds(perl, "^(.)\\1$", "iaa", sharp + "\u1E9E"));
+}
+
+// The bytes a caseless backreference takes need not be the bytes its group
+// took, including where the group itself was matched with case.
+TEST(CaselessBackreference, MayBeLongerThanTheGroup) {
+  const GRX_Syntax es = GRX_SYNTAX_ECMASCRIPT;
+  const std::string k = KELVIN;
+  EXPECT_TRUE(finds(es, "^(k)(?i:\\1)$", "u", "k" + k));
+  EXPECT_TRUE(finds(es, "(k)(?i:\\1)$", "u", "xxxxxxxxk" + k));
+  EXPECT_TRUE(finds(es, "^(.)\\1$", "iu", k + "k"));
+  EXPECT_TRUE(finds(GRX_SYNTAX_PERL, "^([\uFB00-\uFB02])\\1$", "i",
+      "\uFB00ff"));
+}

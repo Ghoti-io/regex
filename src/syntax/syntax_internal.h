@@ -931,6 +931,13 @@ typedef struct GRX_Profile {
    */
   int ascii_classes_fold_ascii;
   /**
+   * A caseless backreference compares simple lowercase mappings, where the
+   * same pattern's literals compare by simple folding. CPython's rule; see
+   * GRX_FOLD_LOWERCASE. It does not apply under the ASCII flag, where the
+   * two are one comparison.
+   */
+  int backref_compares_lowercase;
+  /**
    * A caseless mode widens `\w`, `\d`, `\s` and `\b` by folding the set.
    *
    * ECMA-262 22.2.2.9.3 defines WordCharacters(rer) as the basic word

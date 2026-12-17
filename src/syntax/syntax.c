@@ -885,6 +885,7 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .subject_is_text = 1,
   },
   [GRX_SYNTAX_PYTHON] = {
+    .backref_compares_lowercase = 1,
     // BREAK, not the FAIL a silent row gets. `(a*)*` against "b" reports
     // group 1 as the empty string in CPython 3.13, as it does in perl and
     // pcre2test, and as unset in ECMAScript - and this row said nothing, so

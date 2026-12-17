@@ -331,11 +331,55 @@ size_t grx_unicode_orbit(GRX_FoldKind kind, uint32_t codepoint,
       out[0] = codepoint;
       return 1;
     case GRX_FOLD_NONE:
+    case GRX_FOLD_LOWERCASE:
     case GRX_FOLD_COUNT:
     default:
       out[0] = codepoint;
       return 1;
   }
+}
+
+int grx_unicode_fold_same(GRX_FoldKind kind, uint32_t a, uint32_t b) {
+  if (a == b) {
+    return 1;
+  }
+  if (kind == GRX_FOLD_LOWERCASE) {
+    return grx_unicode_lower_simple(a) == grx_unicode_lower_simple(b);
+  }
+
+  uint32_t members[GRX_FOLD_ORBIT_MAX];
+  size_t count = grx_unicode_orbit(kind, a, members);
+  for (size_t i = 0; i < count; i++) {
+    if (members[i] == b) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+size_t grx_unicode_fold_sequence(
+    GRX_FoldKind kind, uint32_t codepoint, uint32_t out[GRX_FULL_FOLD_MAX]) {
+  if (!out) {
+    return 0;
+  }
+
+  size_t count = grx_unicode_fold_full(codepoint, out);
+  if (kind != GRX_FOLD_FULL_ASCII_APART) {
+    return count;
+  }
+
+  // Perl's `/aa`: a fold that would cross U+0080 is not taken. The simple
+  // fold stands in for it where that stays outside ASCII, which is how
+  // U+1E9E still matches `ß` while neither matches "ss".
+  int ascii = codepoint < 0x80;
+  for (size_t i = 0; i < count; i++) {
+    if ((out[i] < 0x80) != ascii) {
+      uint32_t simple = grx_unicode_fold_simple(codepoint);
+      out[0] = (simple < 0x80) == ascii ? simple : codepoint;
+      return 1;
+    }
+  }
+  return count;
 }
 
 size_t grx_unicode_orbit_table_size(GRX_FoldKind kind) {
@@ -350,6 +394,7 @@ size_t grx_unicode_orbit_table_size(GRX_FoldKind kind) {
     case GRX_FOLD_ASCII:
       return 26;
     case GRX_FOLD_NONE:
+    case GRX_FOLD_LOWERCASE:
     case GRX_FOLD_COUNT:
     default:
       return 0;
@@ -384,6 +429,7 @@ size_t grx_unicode_orbit_table_at(GRX_FoldKind kind, size_t index,
       out[1] = (uint32_t)('a' + index);
       return 2;
     case GRX_FOLD_NONE:
+    case GRX_FOLD_LOWERCASE:
     case GRX_FOLD_COUNT:
     default:
       return 0;

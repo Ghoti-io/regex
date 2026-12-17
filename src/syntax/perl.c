@@ -132,6 +132,9 @@ static int python_reference_is_premature(
 /** The largest callout number PCRE2 takes: `(?C256)` is its error 138. */
 #define GRX_PCRE_CALLOUT_MAX 255
 
+/** The largest major number `(?(VERSION>=` takes: 1001 is PCRE2's error 179. */
+#define GRX_PCRE_VERSION_MAJOR_MAX 1000
+
 static GRX_Result pcre_skip_ignorable(GRX_Parser * parser);
 
 /** The byte at an offset from the current position, or 0 past the end. */
@@ -4841,19 +4844,26 @@ static GRX_Result read_condition(GRX_Parser * parser, size_t start,
     unsigned major = 0;
     unsigned minor = 0;
     int digits = 0;
+    // Both numbers stop growing once they are past their bound, so that a
+    // long one cannot come back round to a small one.
     while (is_decimal(byte_at(parser, 0))) {
-      major = major * 10 + (unsigned)(byte_at(parser, 0) - '0');
+      if (major <= GRX_PCRE_VERSION_MAJOR_MAX) {
+        major = major * 10 + (unsigned)(byte_at(parser, 0) - '0');
+      }
       parser->position++;
       digits++;
     }
     if (grx_parse_eat(parser, '.')) {
       while (is_decimal(byte_at(parser, 0))) {
-        minor = minor * 10 + (unsigned)(byte_at(parser, 0) - '0');
+        if (minor <= 99) {
+          minor = minor * 10 + (unsigned)(byte_at(parser, 0) - '0');
+        }
         parser->position++;
         digits++;
       }
     }
-    if (!digits || minor > 99 || byte_at(parser, 0) != ')') {
+    if (!digits || major > GRX_PCRE_VERSION_MAJOR_MAX || minor > 99
+        || byte_at(parser, 0) != ')') {
       return grx_parse_fail(
           parser, GRX_DIAG_INVALID_CONDITION, start, parser->position - start);
     }
@@ -5550,6 +5560,18 @@ static GRX_Result pcre_group_open(GRX_Parser * parser, GRX_GroupOpen * out) {
  * that it was a literal, which is the kind of change a corpus catches and a
  * reading of the documentation does not.
  */
+/** grx_parse_repeat_count() at `*scan` bytes ahead, stepping past it. */
+static size_t read_count(
+    const GRX_Parser * parser, size_t * scan, uint32_t * out_value) {
+  size_t at = parser->position + *scan;
+  size_t digits = at < parser->length
+      ? grx_parse_repeat_count(
+          parser->text + at, parser->length - at, out_value)
+      : 0;
+  *scan += digits;
+  return digits;
+}
+
 /** PCRE2's own cap on a `{}` bound; `z{65536}` is "number too big". */
 #define GRX_PCRE_REPEAT_MAX 65535
 
@@ -5612,13 +5634,8 @@ static int brace_must_be_a_quantifier(const GRX_Parser * parser) {
 static GRX_Result java_brace_quantifier(
     GRX_Parser * parser, GRX_Quantifier * out) {
   size_t scan = 0;
-  uint64_t min = 0;
-  int min_digits = 0;
-  while (is_decimal(byte_at(parser, scan)) && min < 0xFFFFFFFFu) {
-    min = min * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-    scan++;
-    min_digits++;
-  }
+  uint32_t min = 0;
+  size_t min_digits = read_count(parser, &scan, &min);
   if (!min_digits) {
     // Nothing that could begin a count. The JDK reports this at the
     // character after the brace, including at the end of the pattern.
@@ -5628,8 +5645,8 @@ static GRX_Result java_brace_quantifier(
 
   if (byte_at(parser, scan) == '}') {
     parser->position += scan + 1;
-    out->min = (uint32_t)min;
-    out->max = (uint32_t)min;
+    out->min = min;
+    out->max = min;
     out->is_quantifier = 1;
     return check_repeat_bound(parser, min, min);
   }
@@ -5640,21 +5657,16 @@ static GRX_Result java_brace_quantifier(
   }
   scan++;
 
-  uint64_t max = 0;
-  int max_digits = 0;
-  while (is_decimal(byte_at(parser, scan)) && max < 0xFFFFFFFFu) {
-    max = max * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-    scan++;
-    max_digits++;
-  }
+  uint32_t max = 0;
+  size_t max_digits = read_count(parser, &scan, &max);
   if (byte_at(parser, scan) != '}') {
     return grx_parse_fail(parser, GRX_DIAG_INVALID_QUANTIFIER,
         parser->position + scan, 0);
   }
 
   parser->position += scan + 1;
-  out->min = (uint32_t)min;
-  out->max = max_digits ? (uint32_t)max : GRX_REPEAT_INF;
+  out->min = min;
+  out->max = max_digits ? max : GRX_REPEAT_INF;
   out->is_quantifier = 1;
   return check_repeat_bound(parser, min, max_digits ? max : 0);
 }
@@ -5662,21 +5674,17 @@ static GRX_Result java_brace_quantifier(
 static GRX_Result pcre_brace_quantifier(
     GRX_Parser * parser, GRX_Quantifier * out) {
   size_t scan = 0;
-  uint64_t min = 0;
-  int min_digits = 0;
+  uint32_t min = 0;
+  size_t min_digits = 0;
 
-  *out = (GRX_Quantifier) {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+  *out = (GRX_Quantifier) {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
 
   if (brace_must_be_a_quantifier(parser)) {
     return java_brace_quantifier(parser, out);
   }
 
   skip_quantifier_space(parser, &scan);
-  while (is_decimal(byte_at(parser, scan)) && min < 0xFFFFFFFFu) {
-    min = min * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-    scan++;
-    min_digits++;
-  }
+  min_digits = read_count(parser, &scan, &min);
   skip_quantifier_space(parser, &scan);
 
   if (byte_at(parser, scan) == '}') {
@@ -5684,8 +5692,8 @@ static GRX_Result pcre_brace_quantifier(
       return GRX_OK;
     }
     parser->position += scan + 1;
-    out->min = (uint32_t)min;
-    out->max = (uint32_t)min;
+    out->min = min;
+    out->max = min;
     out->is_quantifier = 1;
     return check_repeat_bound(parser, min, min);
   }
@@ -5696,21 +5704,16 @@ static GRX_Result pcre_brace_quantifier(
   scan++;
   skip_quantifier_space(parser, &scan);
 
-  uint64_t max = 0;
-  int max_digits = 0;
-  while (is_decimal(byte_at(parser, scan)) && max < 0xFFFFFFFFu) {
-    max = max * 10 + (uint64_t)(byte_at(parser, scan) - '0');
-    scan++;
-    max_digits++;
-  }
+  uint32_t max = 0;
+  size_t max_digits = read_count(parser, &scan, &max);
   skip_quantifier_space(parser, &scan);
   if (byte_at(parser, scan) != '}' || (!min_digits && !max_digits)) {
     return GRX_OK;
   }
 
   parser->position += scan + 1;
-  out->min = (uint32_t)min;
-  out->max = max_digits ? (uint32_t)max : GRX_REPEAT_INF;
+  out->min = min;
+  out->max = max_digits ? max : GRX_REPEAT_INF;
   out->is_quantifier = 1;
   return check_repeat_bound(parser, min, max_digits ? max : 0);
 }
@@ -5724,7 +5727,7 @@ static GRX_Result pcre_literal_atom(GRX_Parser * parser, uint32_t codepoint,
   // character has no operator meaning *at the start of an atom*.
   if (codepoint == '{') {
     size_t resume = parser->position;
-    GRX_Quantifier bounds = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY};
+    GRX_Quantifier bounds = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
     GRX_Result probe = pcre_brace_quantifier(parser, &bounds);
     parser->position = resume;
     if (brace_must_be_a_quantifier(parser)) {

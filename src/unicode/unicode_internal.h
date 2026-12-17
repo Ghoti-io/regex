@@ -470,6 +470,16 @@ typedef enum {
    * character in the fold.
    */
   GRX_FOLD_FULL_ASCII_APART,
+  /**
+   * Equality of the simple lowercase mapping: CPython's caseless
+   * backreference.
+   *
+   * Narrower than the orbits CPython's *literals* use: `(?i)s` matches
+   * U+017F and `(?i)(.)\1` does not match "s" U+017F. Only a backreference
+   * compares under it, so no class is ever closed with it and it has no
+   * orbit table.
+   */
+  GRX_FOLD_LOWERCASE,
   GRX_FOLD_COUNT       ///< Closes the enum; not a folding.
 } GRX_FoldKind;
 
@@ -487,6 +497,35 @@ typedef enum {
  */
 size_t grx_unicode_orbit(GRX_FoldKind kind, uint32_t codepoint,
     uint32_t out[GRX_FOLD_ORBIT_MAX]);
+
+/**
+ * @brief Whether two characters are equal under a folding, one for one.
+ *
+ * What a caseless backreference asks, and the same relation the folding gives
+ * a literal or a class, so that `(.)\1` accepts exactly the pairs `a` accepts
+ * against `b`. GRX_FOLD_LOWERCASE is the exception and says why.
+ *
+ * @param kind Which folding.
+ * @param a One code point.
+ * @param b The other.
+ * @return Non-zero when they are equal under @p kind.
+ */
+int grx_unicode_fold_same(GRX_FoldKind kind, uint32_t a, uint32_t b);
+
+/**
+ * @brief The folded form a full-folding comparison reads a character as.
+ *
+ * For GRX_FOLD_FULL and GRX_FOLD_FULL_ASCII_APART only: under them a
+ * backreference compares two folded *strings*, because `ß` matches "ss".
+ *
+ * @param kind GRX_FOLD_FULL or GRX_FOLD_FULL_ASCII_APART.
+ * @param codepoint The code point.
+ * @param out Receives the folded code points. Required, with room for
+ *   @ref GRX_FULL_FOLD_MAX.
+ * @return The number written, at least 1.
+ */
+size_t grx_unicode_fold_sequence(
+    GRX_FoldKind kind, uint32_t codepoint, uint32_t out[GRX_FULL_FOLD_MAX]);
 
 /**
  * @brief How many orbits a folding's table holds.

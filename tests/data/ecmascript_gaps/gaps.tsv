@@ -47,32 +47,3 @@ ES-06	match	-	u	b	<U+00E9>b	1-2	units	2-3	-
 # ES-07: match indices, named groups included, in code units (22.2.7.7, 22.2.7.8).
 ES-07	match	-	-	(?<x><U+00E9>)|(?<y>b)	<U+00E9><U+00E9>	0-1 0-1 -	units	0-2 0-2 -	-
 ES-07	match	-	-	(?:(?<n>a)|(?<n>b))$	<U+20AC>b	1-2 - 1-2	units	3-4 - 3-4	-
-
-# ES-08: a backreference under i without u compares by Canonicalize, not by
-
-# simple case folding (22.2.2.7.2 BackreferenceMatcher).
-ES-08	match	-	i	(.)\1	K<U+212A>	nomatch	bytes	0-4 0-1	-
-ES-08	match	-	i	(.)\1	s<U+017F>	nomatch	bytes	0-3 0-1	-
-ES-08	match	-	i	(.)\1	<U+00DF><U+1E9E>	nomatch	bytes	0-5 0-2	-
-ES-08	match	-	i	(.)\1	<U+03A9><U+2126>	nomatch	bytes	0-5 0-2	-
-ES-08	match	-	-	(?i:(.)\1)	K<U+212A>	nomatch	bytes	0-4 0-1	-
-ES-08	match	-	i	(?<n>.)\k<n>	K<U+212A>	nomatch	bytes	0-4 0-1	-
-ES-08	match	-	i	(?<=\1(.))x	K<U+212A>x	nomatch	bytes	4-5 1-4	-
-ES-08	match	-	i	(<U+10400>)\1	<U+10400><U+10428>	nomatch	bytes	0-8 0-4	-
-
-# ES-09: a repetition count of 2^32 or more is reduced modulo 2^32. A limit
-
-# refusal is an acceptable answer too.
-ES-09	match	-	-	a{4294967297}	a	compile:limit | nomatch	bytes	0-1	-
-ES-09	match	-	u	a{4294967297}	a	compile:limit | nomatch	bytes	0-1	-
-ES-09	match	-	-	a{4294967296}		compile:limit | nomatch	bytes	0-0	-
-ES-09	match	-	-	^a{0,4294967296}$	aaa	compile:limit | 0-3	bytes	nomatch	-
-ES-09	match	-	-	a{4294967296,}	aaaa	compile:limit | nomatch	bytes	0-4	-
-
-# ES-10: a count too long for the reader is taken for literal text without u,
-
-# and for a malformed count with u.
-ES-10	match	-	-	a{99999999999999999999,1}	a	compile:syntax	bytes	nomatch	-
-ES-10	match	-	-	^a{0,9007199254740993}$	aaa	compile:limit | 0-3	bytes	nomatch	-
-ES-10	match	-	u	^a{0,9007199254740993}$	aaa	compile:limit | 0-3	bytes	compile:syntax	-
-ES-10	match	-	-	a{18446744073709551617}	a{18446744073709551617}	compile:limit | nomatch	bytes	0-23	jsc

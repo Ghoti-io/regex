@@ -192,7 +192,7 @@ typedef enum {
   GRX_DIAG_LIMIT_NODES,            ///< max_nodes.
   GRX_DIAG_LIMIT_PROGRAM_SIZE,     ///< max_program_size.
   GRX_DIAG_LIMIT_CAPTURES,         ///< max_captures.
-  GRX_DIAG_LIMIT_REPEAT_COUNT,     ///< max_repeat_count.
+  GRX_DIAG_LIMIT_REPEAT_COUNT,     ///< max_repeat_count, or a count of 2^32-1 or more.
   GRX_DIAG_LIMIT_CLASS_RANGES,     ///< max_class_ranges.
   GRX_DIAG_LIMIT_LOOKBEHIND_LENGTH, ///< max_lookbehind_length.
   GRX_DIAG_LIMIT_RECURSION_DEPTH,  ///< max_recursion_depth.
@@ -325,7 +325,12 @@ typedef struct GRX_Limits {
   size_t max_nodes;          ///< Cap on parsed syntax-tree nodes.
   size_t max_program_size;   ///< Cap on compiled instructions.
   size_t max_captures;       ///< Cap on capturing groups.
-  size_t max_repeat_count;   ///< Largest accepted bound in `{m,n}`.
+  /**
+   * Largest accepted bound in `{m,n}`, the lower one as much as the upper.
+   * A count of 2^32-1 or more is refused even at zero, which is unlimited:
+   * there is nothing to hold it in.
+   */
+  size_t max_repeat_count;
   size_t max_class_ranges;   ///< Cap on ranges in one character class.
   size_t max_lookbehind_length; ///< Cap on the length of a lookbehind body.
   size_t max_recursion_depth; ///< Cap on nested recursion and subroutine calls.

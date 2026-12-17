@@ -817,7 +817,11 @@ GRX_Result grx_template_parse(const GRX_TemplateSpec * spec,
               numeric = 0;
               break;
             }
-            value = value * 10 + (uint32_t)(text[inner + digit] - '0');
+            // Held one past the last group once there: a long number is a
+            // group the pattern has not got, not a small one come round.
+            if (value <= captures) {
+              value = value * 10 + (uint32_t)(text[inner + digit] - '0');
+            }
           }
           if (numeric) {
             // `\g<0>` is the whole match, where a bare `\0` is NUL.

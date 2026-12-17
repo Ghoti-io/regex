@@ -363,7 +363,7 @@ typedef enum {
  * | CONCAT, ALTERNATE | - | - | - | children |
  * | REPEAT | - | - | GRX_RepeatMode | `min`, `max`, `empty_loop`, `capture_reset`; one child |
  * | CAPTURE | group number | name offset, or GRX_INDEX_NONE | - | one child |
- * | BACKREF | group number | - | - | `backref_unset`, CASELESS, AMBIGUOUS_REF |
+ * | BACKREF | group number | - | - | `backref_unset`, `backref_fold`, CASELESS, AMBIGUOUS_REF |
  * | ASSERT | class index for the line or word set, else GRX_INDEX_NONE | - | GRX_AssertKind | - |
  * | LOOK | length-span offset, when LOOK_FORWARD | a byte bound on a lookbehind, 0 for none | GRX_LookKind | LOOK_FORWARD, LOOK_KEEP_CAPTURES; one child |
  * | ATOMIC | - | - | - | one child |
@@ -395,6 +395,7 @@ typedef struct GRX_IRNode {
   uint8_t empty_loop;    ///< GRX_EmptyLoopMode, for REPEAT.
   uint8_t capture_reset; ///< GRX_CaptureResetMode, for REPEAT.
   uint8_t backref_unset; ///< GRX_BackrefUnsetMode, for BACKREF.
+  uint8_t backref_fold;  ///< GRX_FoldKind a CASELESS BACKREF compares under.
   size_t offset;         ///< Byte offset in the original pattern text.
   size_t length;         ///< Bytes spanned in the original pattern text.
 } GRX_IRNode;
