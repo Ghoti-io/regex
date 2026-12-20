@@ -1110,8 +1110,24 @@ U+FFFF folds**: `(?i)\x{10400}` matches that character and not U+10428.
 `make check-oracle-literal-folds` compares each dialect's whole relation with
 its reference: every cased character against every other, as a literal, a
 literal in a run, a class, a range, a negated class and a backreference.
-Properties, shorthands and POSIX classes under a caseless mode are not part of
-it (§6).
+Shorthands under a caseless mode are not part of it, and properties have a
+gate of their own.
+
+**A property is not a literal, and neither Java nor .NET folds it like one.**
+`make check-oracle-caseless-properties` asks both references for the whole set
+of every property they can name, with and without the caseless flag:
+
+| | Java, `(?i)`, with or without `UNICODE_CASE` | .NET, `IgnoreCase` |
+| --- | --- | --- |
+| `Lu`, `Ll`, `Lt`, under any spelling | all three together | all three together, in the basic plane |
+| `\p{javaLowerCase}`, `\p{IsUppercase}` and the like, and `\p{Lower}` and `\p{Upper}` under `(?U)` | `Lowercase`, `Uppercase` and titlecase together | (no such names) |
+| every other property | not folded at all: `\p{InBasicLatin}` does not take U+212A | closed under the lowercase mapping: `\p{Mn}` does not take U+03B9, which simple folding joins to U+0345 |
+
+The widening is part of the item, so `\P{Lu}` and `[^\p{Lu}]` are its
+complement. .NET then closes the item as negated, so where a set is not closed
+`\P{X}` and `[^\p{X}]` can differ. .NET reads UTF-16 units and
+this library reads code points, so a character above U+FFFF matches its own
+category and is not widened, as a literal there is not folded.
 
 **Full folding is a property of a run, not of a character.** `ß` folds to
 "ss" and the `ﬀ` ligature folds to "ff", so under Perl's `/i` one pattern
@@ -2438,7 +2454,6 @@ answer.
 | .NET | An **explicit group number** - `(?<5>a)`, and `(?<1>b)` beside an unnamed group - is refused | .NET's numbering is a partition everywhere else and these two spellings leave it: measured on 10.0.13, `(?<5>a)(b)` reports numbers 0, 1 and 5 while `Groups.Count` is 3, so the numbering is **sparse**; and `(a)(?<1>b)` **merges** the two into one group 1 holding "b". A sparse or merged numbering is not a partition, and approximating either would move text into a slot the reference never puts it in, so both are refused and both rows stay in the probe so the refusal is visible. `tools/oracle/dotnet_names_diff.py` excludes exactly these two and fails if either ever compiles. **A repeated *name* is not in this row**: that one merges too, and is implemented - it was refused until the naming differential asked what .NET does with it | `GRX_DIAG_INVALID_GROUP_NAME` |
 | .NET | Balancing groups deferred | [design.md](design.md) §2 | `GRX_ERR_UNSUPPORTED` for balancing groups |
 | Vim | A caseless literal folds simply in every pattern shape | **Vim contradicts itself.** Its help says `\c` ignores the case of normal letters and defines no folding, and the pinned Vim 9.2 answers by the shape of the pattern and by the regexp engine. A class folds simply in both engines, and so does a literal that starts an unanchored match; `\c^K$` does not match U+212A in the backtracking engine, where `\cK` and the NFA engine do, and some sixty pairs behave so (U+017F with `s` among them). `\cÃ` does not match "Ã" at all, and `\c[^\x{345}]` matches U+0345 in the NFA engine. This library gives every shape the simple folding. `make check-oracle-literal-folds` names each self-contradiction it meets and fails when one stops happening. No work package: there is no single answer to match | - |
-| Java, .NET | A property under a caseless mode is closed by simple folding | `(?i)\p{Lu}` matches more in both references, which treat the cased categories as one set: the JDK with or without `UNICODE_CASE`, .NET under `IgnoreCase`. So `\p{Lt}` under it matches "A" there and not here, and `\p{Ll}` without `UNICODE_CASE` matches "À" there and not here. Owned by WP-51 ([work-packages.md](work-packages.md)) | - |
 | Emacs | Syntax classes (`\s-`, `\w`) use fixed Unicode definitions, not a syntax table | no syntax table | - |
 | Vim | The subject is a string, not a buffer | vim's help describes matching against a *buffer*, where `.` refuses the line break. `matchstrpos()` over a string is what this library can be, and what its differential asks: there `a.b` matches "a\nb", `[^x]` matches the break, and `^`, `$`, `\_^` and `\_$` hold at the two ends only. The `\_` forms are still distinct, because `\s` refuses a break and `\_s` accepts one | - |
 | Vim | `\i`, `\k`, `\f` and `\p` are vim's *defaults* | those four are the options 'isident', 'iskeyword', 'isfname' and 'isprint', and a user who has changed one has a dialect this library does not read. Measured at the defaults, and measured by enumeration: every one of the 1,114,112 code points put to vim for each of the 52 class spellings, which is what a set whose members are decided one at a time needs. They had been *sampled* instead, and three of the four were wrong - `\i` and `\k` both missed U+00B5, and `\k` took in 5,463 code points vim excludes. **That correction went two code points too far**, fixed 2026-09-24: U+00D7 and U+00F7 are the only members of 192-255 that vim's `@` does not cover, so the explicit range is the whole reason they are keyword characters, and vim matches both with `\k`. The enumeration ran `vim -u NONE`, which leaves vim *Vi-compatible*, and 'iskeyword' is one of exactly two regex-visible options whose default differs between the two modes - `@,48-57,_` there against the `@,48-57,_,192-255` vim's help calls the Vim default. 'isident' does not differ, which is why `\i` had `{0xC0, 0xFF}` whole while `\k` had a hole in the same range: one numeric range, measured twice, under two different defaults. `tools/oracle/vim_diff.py` pins the option now, beside the encoding pin, rather than the mode - the mode would also flip 'cpoptions', which is the other difference and not the one in question | - |

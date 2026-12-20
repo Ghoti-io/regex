@@ -1286,3 +1286,42 @@ TEST(JavaEscapes, AQuotationTerminatorThatClosesNothingIsRefused) {
   EXPECT_TRUE(matches_java("\\Qa.b\\E", "a.b"));
   EXPECT_FALSE(matches_java("\\Qa.b\\E", "axb"));
 }
+
+// A caseless mode does not fold a property in the JDK: it widens the cased
+// ones by a rule of its own and leaves every other set alone. Measured over
+// every scalar value by tools/oracle/caseless_property_diff.py.
+TEST(JavaCaselessProperties, TheCasedCategoriesAreOneSetWithAndWithoutU) {
+  for (const char * flag : {"(?i)", "(?iu)"}) {
+    const std::string f = flag;
+    // Titlecase takes "A": no folding of Lt reaches it.
+    EXPECT_TRUE(matches_java((f + "^\\p{Lt}$").c_str(), "A")) << flag;
+    // Without UNICODE_CASE too, although literals fold only ASCII then.
+    EXPECT_TRUE(matches_java((f + "^\\p{Ll}$").c_str(), "\xC3\x80")) << flag;
+    EXPECT_TRUE(matches_java((f + "^\\p{Lu}$").c_str(), "\xC3\xA0")) << flag;
+    EXPECT_FALSE(matches_java((f + "^\\P{Lu}$").c_str(), "a")) << flag;
+    EXPECT_FALSE(matches_java((f + "^[^\\p{IsLl}]$").c_str(), "A")) << flag;
+    EXPECT_TRUE(matches_java((f + "^[\\p{gc=Lt}0]$").c_str(), "a")) << flag;
+  }
+  EXPECT_FALSE(matches_java("^\\p{Lt}$", "A"));
+}
+
+TEST(JavaCaselessProperties, TheCasePredicatesTakeTitlecaseToo) {
+  // U+01C5, a titlecase letter, is neither Lowercase nor Uppercase.
+  EXPECT_FALSE(matches_java("^\\p{javaLowerCase}$", "\xC7\x85"));
+  EXPECT_TRUE(matches_java("(?i)^\\p{javaLowerCase}$", "\xC7\x85"));
+  EXPECT_TRUE(matches_java("(?i)^\\p{IsUppercase}$", "a"));
+  EXPECT_TRUE(matches_java("(?iU)^\\p{Lower}$", "\xC7\x85"));
+  EXPECT_TRUE(matches_java("(?iU)^\\p{Upper}$", "\xC3\xA0"));
+  // Without UNICODE_CHARACTER_CLASS the class is ASCII and stays so.
+  EXPECT_TRUE(matches_java("(?i)^\\p{Lower}$", "A"));
+  EXPECT_FALSE(matches_java("(?i)^\\p{Lower}$", "\xC3\x80"));
+}
+
+TEST(JavaCaselessProperties, NoOtherPropertyIsFolded) {
+  // U+017F and U+212A fold to "s" and "k" and are not Basic Latin.
+  EXPECT_FALSE(matches_java("(?iu)^\\p{InBasicLatin}$", "\xC5\xBF"));
+  EXPECT_FALSE(matches_java("(?iu)^\\p{InBasicLatin}$", "\xE2\x84\xAA"));
+  EXPECT_TRUE(matches_java("(?iu)^\\P{InBasicLatin}$", "\xE2\x84\xAA"));
+  // A literal in the same class still folds: U+2126 takes U+03C9.
+  EXPECT_TRUE(matches_java("(?iu)^[\\x{2126}\\p{InBasicLatin}]$", "\xCF\x89"));
+}

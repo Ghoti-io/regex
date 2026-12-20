@@ -14,6 +14,13 @@
  * actually performs, rational parser included, rather than the table behind
  * it.
  *
+ * `--matching <dialect>` asks about a *pattern* instead, which is where the
+ * options a property is compiled under show: each input line is
+ * `<flags>\t<pattern>`, the flags in the dialect's own letters, and each output
+ * line is the flags, the pattern and the ranges of the scalar values the
+ * pattern matches whole, or `refused`. Used by
+ * tools/oracle/caseless_property_diff.py.
+ *
  * Ranges rather than code points, because a property is stored as ranges and
  * printing 1.1 million lines to compare 700 would be slower than the
  * comparison. Used by tools/oracle/property_diff.py and
@@ -35,7 +42,162 @@
 /** One property's code points, materialised from ghoti.io-unicode. */
 static GUNI_Range ranges[GRX_PROPERTY_RANGES_MAX];
 
+/** Every scalar value in order, as one UTF-8 subject. */
+static char every_scalar[4 * 0x110000];
+static size_t every_scalar_length = 0;
+
+static void build_subject(void) {
+  for (uint32_t codepoint = 0; codepoint <= 0x10FFFF; codepoint++) {
+    if (codepoint >= 0xD800 && codepoint <= 0xDFFF) {
+      continue;
+    }
+    char * out = every_scalar + every_scalar_length;
+    if (codepoint < 0x80) {
+      out[0] = (char)codepoint;
+      every_scalar_length += 1;
+    }
+    else if (codepoint < 0x800) {
+      out[0] = (char)(0xC0 | (codepoint >> 6));
+      out[1] = (char)(0x80 | (codepoint & 0x3F));
+      every_scalar_length += 2;
+    }
+    else if (codepoint < 0x10000) {
+      out[0] = (char)(0xE0 | (codepoint >> 12));
+      out[1] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+      out[2] = (char)(0x80 | (codepoint & 0x3F));
+      every_scalar_length += 3;
+    }
+    else {
+      out[0] = (char)(0xF0 | (codepoint >> 18));
+      out[1] = (char)(0x80 | ((codepoint >> 12) & 0x3F));
+      out[2] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+      out[3] = (char)(0x80 | (codepoint & 0x3F));
+      every_scalar_length += 4;
+    }
+  }
+}
+
+/** The scalar value whose UTF-8 starts at `bytes`. */
+static uint32_t decode(const char * bytes) {
+  const unsigned char * b = (const unsigned char *)bytes;
+  if (b[0] < 0x80) {
+    return b[0];
+  }
+  if (b[0] < 0xE0) {
+    return ((uint32_t)(b[0] & 0x1F) << 6) | (b[1] & 0x3F);
+  }
+  if (b[0] < 0xF0) {
+    return ((uint32_t)(b[0] & 0x0F) << 12) | ((uint32_t)(b[1] & 0x3F) << 6)
+        | (b[2] & 0x3F);
+  }
+  return ((uint32_t)(b[0] & 0x07) << 18) | ((uint32_t)(b[1] & 0x3F) << 12)
+      | ((uint32_t)(b[2] & 0x3F) << 6) | (b[3] & 0x3F);
+}
+
+/**
+ * The scalar values a one-character pattern matches, as ranges.
+ *
+ * Found by searching one subject that holds them all, which is many times
+ * faster than a search each. A match of any other length than one scalar
+ * value is a failure: the pattern was not of the kind this can answer for.
+ */
+static int print_matching(const GRX_Regex * regex) {
+  GRX_Match * match = NULL;
+  if (grx_match_create(regex, NULL, &match) != GRX_OK) {
+    return 1;
+  }
+  GRX_SearchOptions options;
+  grx_search_options_default(&options);
+  uint32_t first = 0;
+  uint32_t last = 0;
+  int open = 0;
+  int printed = 0;
+  int failed = 0;
+  int found = 0;
+  GRX_Result result = grx_regex_search_ex(
+      regex, every_scalar, every_scalar_length, &options, match, &found);
+  while (result == GRX_OK && found) {
+    GRX_Capture whole = {0};
+    if (grx_match_group(match, 0, &whole) != GRX_OK
+        || whole.end <= whole.start) {
+      failed = 1;
+      break;
+    }
+    uint32_t codepoint = decode(every_scalar + whole.start);
+    size_t width = codepoint < 0x80 ? 1 : codepoint < 0x800 ? 2
+        : codepoint < 0x10000 ? 3 : 4;
+    if (whole.end - whole.start != width) {
+      failed = 1;
+      break;
+    }
+    if (open && codepoint != last + 1) {
+      printf("%s%X-%X", printed ? " " : "", first, last);
+      printed = 1;
+      open = 0;
+    }
+    if (!open) {
+      first = codepoint;
+      open = 1;
+    }
+    last = codepoint;
+    result = grx_regex_search_next(
+        regex, every_scalar, every_scalar_length, &options, match, &found);
+  }
+  if (open) {
+    printf("%s%X-%X", printed ? " " : "", first, last);
+  }
+  grx_match_destroy(match);
+  return failed || result != GRX_OK;
+}
+
+/** Answer each `<flags>\t<pattern>` line under one dialect. */
+static int matching(const char * dialect) {
+  GRX_Syntax syntax = GRX_SYNTAX_ECMASCRIPT;
+  if (grx_syntax_from_name(dialect, &syntax) != GRX_OK) {
+    fprintf(stderr, "grx_properties: unknown dialect %s\n", dialect);
+    return 2;
+  }
+  build_subject();
+  char line[MAX_NAME];
+  while (fgets(line, (int)sizeof(line), stdin)) {
+    size_t length = strlen(line);
+    while (length && (line[length - 1] == '\n' || line[length - 1] == '\r')) {
+      line[--length] = '\0';
+    }
+    char * tab = strchr(line, '\t');
+    if (!tab) {
+      fprintf(stderr, "grx_properties: no tab in %s\n", line);
+      return 2;
+    }
+    *tab = '\0';
+    const char * pattern = tab + 1;
+    uint32_t options = 0;
+    GRX_Error error;
+    grx_error_clear(&error);
+    GRX_Regex * regex = NULL;
+    if (grx_options_parse(syntax, line, &options, &error) != GRX_OK
+        || grx_regex_compile_with_allocator(pattern, strlen(pattern), syntax,
+               options, NULL, NULL, &error, &regex) != GRX_OK) {
+      printf("%s\t%s\trefused\n", line, pattern);
+      continue;
+    }
+    printf("%s\t%s\t", line, pattern);
+    int failed = print_matching(regex);
+    grx_regex_free(regex);
+    printf("\n");
+    if (failed) {
+      fprintf(stderr, "grx_properties: a search failed for %s\n", pattern);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int main(int argc, char ** argv) {
+  if (argc > 2 && strcmp(argv[1], "--matching") == 0) {
+    return matching(argv[2]);
+  }
+
   if (argc > 1 && strcmp(argv[1], "--list-numeric") == 0) {
     for (uint32_t index = 0; index < grx_unicode_property_count; index++) {
       if (grx_unicode_properties[index].kind == GRX_UPROP_NV) {

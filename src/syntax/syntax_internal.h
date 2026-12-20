@@ -707,6 +707,31 @@ typedef enum {
 } GRX_TemplateMissing;
 
 /**
+ * What a caseless mode does to the set a `\p{...}` names.
+ *
+ * Measured over every property each reference can name, by
+ * tools/oracle/caseless_property_diff.py (documentation/dialects.md section
+ * 5.8). "The cased categories" are `Lu`, `Ll` and `Lt`, under any spelling.
+ */
+typedef enum {
+  /** The set is closed under the class's folding, like any other member. */
+  GRX_CASELESS_PROPERTIES_CLOSED = 0,
+  /**
+   * The JDK: a cased category becomes all three; `Lowercase`, `Uppercase`
+   * and titlecase, as predicates and as `\p{Lower}` under
+   * UNICODE_CHARACTER_CLASS, become all three of those; every other
+   * property is left as it is, not folded at all.
+   */
+  GRX_CASELESS_PROPERTIES_JAVA,
+  /**
+   * .NET: a cased category becomes all three, in the basic plane only, and
+   * every other property is closed under .NET's own lowercase folding.
+   */
+  GRX_CASELESS_PROPERTIES_DOTNET,
+  GRX_CASELESS_PROPERTIES_COUNT ///< Closes the enum; not a rule.
+} GRX_CaselessProperties;
+
+/**
  * @brief A dialect's replacement-template grammar.
  *
  * A zeroed row - `sigil` of 0 - is a dialect whose grammar has not been
@@ -838,6 +863,8 @@ typedef struct GRX_Profile {
    * the answer they already had.
    */
   int posix_graph_takes_private_use;
+  /** What a caseless mode does to a property; see GRX_CaselessProperties. */
+  GRX_CaselessProperties caseless_properties;
   /**
    * `[[:graph:]]` and `[[:print:]]` drop six format characters by name.
    *

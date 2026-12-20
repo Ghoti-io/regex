@@ -700,6 +700,15 @@ Perl the sequences only full folding can relate. The partition check below
 cannot stand in for it: it compares tables, and several engines compare a
 backreference by a rule of its own rather than by the one their literals use.
 
+### The caseless property check
+
+`make check-oracle-caseless-properties` compiles every property Java and .NET
+can name, with and without the caseless flag, in the pinned JDKs, .NET and this
+library, and compares the sets over every scalar value. The verdict is on what
+the flag changes: code points that differ without it (Unicode version skew, and
+.NET reading UTF-16 units) are counted and left to the property gates. No fold
+table could answer it, because neither reference folds a property.
+
 ### The caseless literal check
 
 `make check-oracle-literal-folds` puts every character that any case mapping

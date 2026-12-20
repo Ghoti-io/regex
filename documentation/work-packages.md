@@ -1129,11 +1129,11 @@ and Python their own foldings. `make check-oracle-literal-folds` asks the
 references about every cased character.
 
 **WP-51 Properties under a caseless mode, Java and .NET.** *unicode, S.*
-**Not built.** Both references widen the cased general categories under
-case-insensitive matching by a rule that is not a folding closure
-(dialects.md §6). **Done** is the two dialects' properties asked about every
-cased character, under each caseless mode, with no disagreement. *Depends on:*
-nothing.
+**Built 2026-12-20.** Both references widen the cased categories under
+case-insensitive matching by a rule that is not a folding closure; the JDK
+folds no other property and .NET closes every other one under its lowercase
+mapping (dialects.md §5.8). `make check-oracle-caseless-properties` asks both
+about every scalar value.
 
 ## 2. What "done" means for a dialect
 

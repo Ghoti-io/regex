@@ -177,6 +177,76 @@ static GRX_Result add_property_named(Lowering * low, const char * name,
   return grx_charclass_add_property(out, property, low->limits);
 }
 
+/** The general categories that are one set to Java and .NET caselessly. */
+static const char * const cased_categories[] = {
+    "Lowercase_Letter", "Uppercase_Letter", "Titlecase_Letter"};
+/** The predicates that are one set to Java caselessly. */
+static const char * const cased_predicates[] = {
+    "javaLowerCase", "Uppercase", "Titlecase_Letter"};
+
+/**
+ * Add what a caseless mode adds to a cased property, if the dialect has such
+ * a rule and `name`, a canonical property name, is one it reaches.
+ *
+ * Nothing is added for any other name. .NET reads UTF-16 units and so widens
+ * nothing above U+FFFF; its literals do not fold there either.
+ */
+static GRX_Result widen_cased_property(
+    Lowering * low, const char * name, GRX_CharClass * out) {
+  GRX_CaselessProperties rule = low->profile.caseless_properties;
+  if (rule == GRX_CASELESS_PROPERTIES_CLOSED || low->fold == GRX_FOLD_NONE) {
+    return GRX_OK;
+  }
+
+  const char * const * members = NULL;
+  for (size_t i = 0; i < 3; i++) {
+    if (strcmp(name, cased_categories[i]) == 0) {
+      members = cased_categories;
+    }
+  }
+  // `javaLowerCase` rather than `Lowercase` in the list, because the JDK's
+  // predicate is what the JDK widens by.
+  if (rule == GRX_CASELESS_PROPERTIES_JAVA
+      && (strcmp(name, "Lowercase") == 0 || strcmp(name, "Uppercase") == 0
+          || strcmp(name, "javaLowerCase") == 0)) {
+    members = cased_predicates;
+  }
+  if (!members) {
+    return GRX_OK;
+  }
+
+  GRX_CharClass all;
+  grx_charclass_init(&all, out->allocator);
+  GRX_Result result = GRX_OK;
+  for (size_t i = 0; i < 3 && result == GRX_OK; i++) {
+    // The JDK's own predicate is spelled for its resolver only, and that
+    // resolver takes no bare binary name, which the other two are.
+    uint32_t property = 0;
+    result = grx_unicode_property_lookup(members[i], strlen(members[i]),
+        NULL, 0,
+        strcmp(members[i], "javaLowerCase") == 0 ? GRX_PROPERTY_JAVA
+                                                 : GRX_PROPERTY_LOOSE,
+        &property);
+    if (result == GRX_OK) {
+      result = grx_charclass_add_property(&all, property, low->limits);
+    }
+  }
+  if (result == GRX_OK && rule == GRX_CASELESS_PROPERTIES_DOTNET) {
+    GRX_CharClass plane;
+    grx_charclass_init(&plane, out->allocator);
+    result = grx_charclass_add_range(&plane, 0, 0xFFFF, low->limits);
+    if (result == GRX_OK) {
+      result = grx_charclass_intersect(&all, &plane, low->limits);
+    }
+    grx_charclass_clear(&plane);
+  }
+  if (result == GRX_OK) {
+    result = grx_charclass_union(out, &all, low->limits);
+  }
+  grx_charclass_clear(&all);
+  return result;
+}
+
 /**
  * Fill `out` with what `[[:name:]]` stands for.
  *
@@ -604,6 +674,15 @@ static GRX_Result posix_class_set(Lowering * low, const GRX_ClassItem * item,
       && !(item->flags & GRX_CLASS_ITEM_NO_FOLD)) {
     return grx_charclass_fold_closure(out, low->fold, low->limits);
   }
+  // Java's `\p{Lower}` and `\p{Upper}` under UNICODE_CHARACTER_CLASS are the
+  // `Lowercase` and `Uppercase` predicates, and widen as those do. Without
+  // it they are ASCII, and the collapse below is the whole of the rule.
+  if (result == GRX_OK
+      && low->profile.caseless_properties == GRX_CASELESS_PROPERTIES_JAVA
+      && low->fold != GRX_FOLD_NONE && posix_class_is_wide(low, name)
+      && (strcmp(name, "lower") == 0 || strcmp(name, "upper") == 0)) {
+    return widen_cased_property(low, "Uppercase", out);
+  }
   if (result != GRX_OK || low->fold == GRX_FOLD_NONE
       || (item->flags & GRX_CLASS_ITEM_NO_FOLD)
       || (posix_class_is_wide(low, name)
@@ -711,7 +790,12 @@ static GRX_Result item_base_set(Lowering * low, const GRX_ClassItem * item,
         // two resolvers disagree - an internal fault, not a user's error.
         return fail(low, GRX_DIAG_INTERNAL, node);
       }
-      return grx_charclass_add_property(out, property, low->limits);
+      result = grx_charclass_add_property(out, property, low->limits);
+      if (result != GRX_OK) {
+        return result;
+      }
+      return widen_cased_property(
+          low, grx_unicode_property_name(property), out);
     }
 
     case GRX_CLASS_ITEM_POSIX:
@@ -864,7 +948,21 @@ static GRX_Result evaluate_class(
         result = grx_charclass_fold_item(&piece, low->fold,
             item->kind == GRX_CLASS_ITEM_SINGLE, low->limits);
       }
-      const int unfolded_item = ruled || (item->flags & GRX_CLASS_ITEM_NO_FOLD)
+      // A property under a caseless mode is finished here for the two
+      // dialects that have a rule of their own for one: the JDK folds it no
+      // further, and .NET closes it under its own folding - after the
+      // item's negation, so that `\P{X}` closes the complement.
+      const int property_ruled = item->kind == GRX_CLASS_ITEM_PROPERTY
+          && low->fold != GRX_FOLD_NONE
+          && low->profile.caseless_properties
+              != GRX_CASELESS_PROPERTIES_CLOSED;
+      if (result == GRX_OK && property_ruled
+          && low->profile.caseless_properties
+              == GRX_CASELESS_PROPERTIES_DOTNET) {
+        result = grx_charclass_fold_closure(&piece, low->fold, low->limits);
+      }
+      const int unfolded_item = ruled || property_ruled
+          || (item->flags & GRX_CLASS_ITEM_NO_FOLD)
           || item->kind == GRX_CLASS_ITEM_POSIX
           || (item->kind == GRX_CLASS_ITEM_SHORTHAND
               && !low->profile.caseless_widens_shorthands);

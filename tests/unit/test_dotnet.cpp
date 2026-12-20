@@ -922,3 +922,25 @@ TEST(DotNetClasses, TheWordSetIsLetterMarkDigitAndConnector) {
   EXPECT_FALSE(matches_dotnet("\\W", "a"));
   EXPECT_TRUE(matches_dotnet("\\W", "Ⓐ"));
 }
+
+// IgnoreCase makes one set of the three cased categories, and closes every
+// other property under .NET's own lowercase folding. Measured over every
+// scalar value by tools/oracle/caseless_property_diff.py.
+TEST(DotNetCaselessProperties, TheCasedCategoriesAreOneSetInTheBasicPlane) {
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{Lt}$", "A"));
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{Lu}$", "\xC3\xA0"));
+  EXPECT_FALSE(matches_dotnet("(?i)^\\P{Lu}$", "a"));
+  EXPECT_FALSE(matches_dotnet("(?i)^[^\\p{Ll}]$", "A"));
+  EXPECT_FALSE(matches_dotnet("^\\p{Lt}$", "A"));
+  // Nothing above U+FFFF folds, as for literals: U+10428 is Ll only.
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{Ll}$", "\xF0\x90\x90\xA8"));
+  EXPECT_FALSE(matches_dotnet("(?i)^\\p{Lu}$", "\xF0\x90\x90\xA8"));
+}
+
+TEST(DotNetCaselessProperties, AnyOtherPropertyIsClosedByLowercaseMapping) {
+  // U+0345 is Mn and folds with U+03B9, but its lowercase mapping is itself,
+  // so .NET's caseless \p{Mn} takes no iota.
+  EXPECT_FALSE(matches_dotnet("(?i)^\\p{Mn}$", "\xCE\xB9"));
+  EXPECT_TRUE(matches_dotnet("(?i)^\\P{Mn}$", "\xCE\xB9"));
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{Mn}$", "\xCD\x85"));
+}

@@ -974,6 +974,7 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .fold_wide_option = GRX_OPT_JAVA_UNICODE_CASE,
     .newline_lf_option = GRX_OPT_JAVA_UNIX_LINES,
     .property_match = GRX_PROPERTY_JAVA,
+    .caseless_properties = GRX_CASELESS_PROPERTIES_JAVA,
     // `\p{Graph}` and `\p{Print}` keep the private-use block under
     // UNICODE_CHARACTER_CLASS: `(?U)\p{Graph}` matches U+E000 and U+F0000
     // on JDK 25, which is perl's side of this axis and not pcre2's. Found
@@ -1045,6 +1046,7 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .shorthands_wide = GRX_SHORTHANDS_UNICODE,
     .fold = GRX_FOLD_DOTNET,
     .fold_utf = GRX_FOLD_DOTNET,
+    .caseless_properties = GRX_CASELESS_PROPERTIES_DOTNET,
     .split = GRX_SPLIT_DOTNET,
     // Measured by general category against .NET 10.0.13: `\p{L}`, `\p{Mn}`,
     // `\p{Nd}` and `\p{Pc}`, no category mixed. This was UTS #18 by
