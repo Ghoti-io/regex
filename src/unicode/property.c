@@ -84,6 +84,136 @@ static const GUNI_Range java_whitespace[] = {
 #define JAVA_WHITESPACE_COUNT (sizeof java_whitespace / sizeof *java_whitespace)
 
 /**
+ * The named blocks of .NET's `\p{...}`, and the UCD block each one is.
+ *
+ * The list is the one .NET documents ("Supported named blocks", which it
+ * describes as based on Unicode 4.0 and Perl 5.6), and 10.0.13 accepts
+ * exactly it: these spellings, case-sensitive, and no later block. Each has
+ * the range of a UCD block, so the code points still come from the Unicode
+ * library. Sorted by the .NET name in byte order.
+ */
+static const struct {
+  const char * dotnet;
+  const char * block;
+} dotnet_blocks[] = {
+  {"IsAlphabeticPresentationForms", "Alphabetic_Presentation_Forms"},
+  {"IsArabic", "Arabic"},
+  {"IsArabicPresentationForms-A", "Arabic_Presentation_Forms-A"},
+  {"IsArabicPresentationForms-B", "Arabic_Presentation_Forms-B"},
+  {"IsArmenian", "Armenian"},
+  {"IsArrows", "Arrows"},
+  {"IsBasicLatin", "Basic_Latin"},
+  {"IsBengali", "Bengali"},
+  {"IsBlockElements", "Block_Elements"},
+  {"IsBopomofo", "Bopomofo"},
+  {"IsBopomofoExtended", "Bopomofo_Extended"},
+  {"IsBoxDrawing", "Box_Drawing"},
+  {"IsBraillePatterns", "Braille_Patterns"},
+  {"IsBuhid", "Buhid"},
+  {"IsCJKCompatibility", "CJK_Compatibility"},
+  {"IsCJKCompatibilityForms", "CJK_Compatibility_Forms"},
+  {"IsCJKCompatibilityIdeographs", "CJK_Compatibility_Ideographs"},
+  {"IsCJKRadicalsSupplement", "CJK_Radicals_Supplement"},
+  {"IsCJKSymbolsandPunctuation", "CJK_Symbols_and_Punctuation"},
+  {"IsCJKUnifiedIdeographs", "CJK_Unified_Ideographs"},
+  {"IsCJKUnifiedIdeographsExtensionA", "CJK_Unified_Ideographs_Extension_A"},
+  {"IsCherokee", "Cherokee"},
+  {"IsCombiningDiacriticalMarks", "Combining_Diacritical_Marks"},
+  {"IsCombiningDiacriticalMarksforSymbols", "Combining_Diacritical_Marks_for_Symbols"},
+  {"IsCombiningHalfMarks", "Combining_Half_Marks"},
+  {"IsCombiningMarksforSymbols", "Combining_Diacritical_Marks_for_Symbols"},
+  {"IsControlPictures", "Control_Pictures"},
+  {"IsCurrencySymbols", "Currency_Symbols"},
+  {"IsCyrillic", "Cyrillic"},
+  {"IsCyrillicSupplement", "Cyrillic_Supplement"},
+  {"IsDevanagari", "Devanagari"},
+  {"IsDingbats", "Dingbats"},
+  {"IsEnclosedAlphanumerics", "Enclosed_Alphanumerics"},
+  {"IsEnclosedCJKLettersandMonths", "Enclosed_CJK_Letters_and_Months"},
+  {"IsEthiopic", "Ethiopic"},
+  {"IsGeneralPunctuation", "General_Punctuation"},
+  {"IsGeometricShapes", "Geometric_Shapes"},
+  {"IsGeorgian", "Georgian"},
+  {"IsGreek", "Greek_and_Coptic"},
+  {"IsGreekExtended", "Greek_Extended"},
+  {"IsGreekandCoptic", "Greek_and_Coptic"},
+  {"IsGujarati", "Gujarati"},
+  {"IsGurmukhi", "Gurmukhi"},
+  {"IsHalfwidthandFullwidthForms", "Halfwidth_and_Fullwidth_Forms"},
+  {"IsHangulCompatibilityJamo", "Hangul_Compatibility_Jamo"},
+  {"IsHangulJamo", "Hangul_Jamo"},
+  {"IsHangulSyllables", "Hangul_Syllables"},
+  {"IsHanunoo", "Hanunoo"},
+  {"IsHebrew", "Hebrew"},
+  {"IsHighPrivateUseSurrogates", "High_Private_Use_Surrogates"},
+  {"IsHighSurrogates", "High_Surrogates"},
+  {"IsHiragana", "Hiragana"},
+  {"IsIPAExtensions", "IPA_Extensions"},
+  {"IsIdeographicDescriptionCharacters", "Ideographic_Description_Characters"},
+  {"IsKanbun", "Kanbun"},
+  {"IsKangxiRadicals", "Kangxi_Radicals"},
+  {"IsKannada", "Kannada"},
+  {"IsKatakana", "Katakana"},
+  {"IsKatakanaPhoneticExtensions", "Katakana_Phonetic_Extensions"},
+  {"IsKhmer", "Khmer"},
+  {"IsKhmerSymbols", "Khmer_Symbols"},
+  {"IsLao", "Lao"},
+  {"IsLatin-1Supplement", "Latin-1_Supplement"},
+  {"IsLatinExtended-A", "Latin_Extended-A"},
+  {"IsLatinExtended-B", "Latin_Extended-B"},
+  {"IsLatinExtendedAdditional", "Latin_Extended_Additional"},
+  {"IsLetterlikeSymbols", "Letterlike_Symbols"},
+  {"IsLimbu", "Limbu"},
+  {"IsLowSurrogates", "Low_Surrogates"},
+  {"IsMalayalam", "Malayalam"},
+  {"IsMathematicalOperators", "Mathematical_Operators"},
+  {"IsMiscellaneousMathematicalSymbols-A", "Miscellaneous_Mathematical_Symbols-A"},
+  {"IsMiscellaneousMathematicalSymbols-B", "Miscellaneous_Mathematical_Symbols-B"},
+  {"IsMiscellaneousSymbols", "Miscellaneous_Symbols"},
+  {"IsMiscellaneousSymbolsandArrows", "Miscellaneous_Symbols_and_Arrows"},
+  {"IsMiscellaneousTechnical", "Miscellaneous_Technical"},
+  {"IsMongolian", "Mongolian"},
+  {"IsMyanmar", "Myanmar"},
+  {"IsNumberForms", "Number_Forms"},
+  {"IsOgham", "Ogham"},
+  {"IsOpticalCharacterRecognition", "Optical_Character_Recognition"},
+  {"IsOriya", "Oriya"},
+  {"IsPhoneticExtensions", "Phonetic_Extensions"},
+  {"IsPrivateUse", "Private_Use_Area"},
+  {"IsPrivateUseArea", "Private_Use_Area"},
+  {"IsRunic", "Runic"},
+  {"IsSinhala", "Sinhala"},
+  {"IsSmallFormVariants", "Small_Form_Variants"},
+  {"IsSpacingModifierLetters", "Spacing_Modifier_Letters"},
+  {"IsSpecials", "Specials"},
+  {"IsSuperscriptsandSubscripts", "Superscripts_and_Subscripts"},
+  {"IsSupplementalArrows-A", "Supplemental_Arrows-A"},
+  {"IsSupplementalArrows-B", "Supplemental_Arrows-B"},
+  {"IsSupplementalMathematicalOperators", "Supplemental_Mathematical_Operators"},
+  {"IsSyriac", "Syriac"},
+  {"IsTagalog", "Tagalog"},
+  {"IsTagbanwa", "Tagbanwa"},
+  {"IsTaiLe", "Tai_Le"},
+  {"IsTamil", "Tamil"},
+  {"IsTelugu", "Telugu"},
+  {"IsThaana", "Thaana"},
+  {"IsThai", "Thai"},
+  {"IsTibetan", "Tibetan"},
+  {"IsUnifiedCanadianAboriginalSyllabics", "Unified_Canadian_Aboriginal_Syllabics"},
+  {"IsVariationSelectors", "Variation_Selectors"},
+  {"IsYiRadicals", "Yi_Radicals"},
+  {"IsYiSyllables", "Yi_Syllables"},
+  {"IsYijingHexagramSymbols", "Yijing_Hexagram_Symbols"},
+};
+
+/** .NET's category names: the short ones, and no long name or alias. */
+static const char * const dotnet_categories[] = {
+  "C", "Cc", "Cf", "Cn", "Co", "Cs", "L", "Ll", "Lm", "Lo", "Lt", "Lu",
+  "M", "Mc", "Me", "Mn", "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf",
+  "Pi", "Po", "Ps", "S", "Sc", "Sk", "Sm", "So", "Z", "Zl", "Zp", "Zs",
+};
+
+/**
  * Compare a table entry against a caller's name, which is not terminated.
  *
  * `strncmp` is the obvious implementation and is wrong, because a pattern is
@@ -416,6 +546,55 @@ static int find_numeric(
   return 0;
 }
 
+/** Resolve a `\p{...}` name by .NET's rule: exact, from two closed lists. */
+static int find_dotnet(
+    const char * name, size_t name_length, uint32_t * out_property) {
+  for (size_t i = 0;
+       i < sizeof dotnet_categories / sizeof *dotnet_categories; i++) {
+    if (name_compare(dotnet_categories[i], name, name_length) == 0) {
+      return find_name(grx_unicode_strict_names, grx_unicode_strict_name_count,
+          name, name_length, GRX_UPROP_GC, out_property);
+    }
+  }
+  size_t low = 0;
+  size_t high = sizeof dotnet_blocks / sizeof *dotnet_blocks;
+  while (low < high) {
+    size_t mid = low + (high - low) / 2;
+    int order = name_compare(dotnet_blocks[mid].dotnet, name, name_length);
+    if (order > 0) {
+      high = mid;
+    }
+    else if (order < 0) {
+      low = mid + 1;
+    }
+    else {
+      char buffer[GRX_PROPERTY_NAME_MAX];
+      const char * block = dotnet_blocks[mid].block;
+      size_t length = loosen(block, strlen(block), buffer);
+      return find_name(grx_unicode_loose_names, grx_unicode_loose_name_count,
+          buffer, length, GRX_UPROP_BLOCK, out_property);
+    }
+  }
+  return 0;
+}
+
+/** Whether `text` spells `lower`, ignoring ASCII case. */
+static int spells(const char * text, size_t length, const char * lower) {
+  if (length != strlen(lower)) {
+    return 0;
+  }
+  for (size_t i = 0; i < length; i++) {
+    char c = text[i];
+    if (c >= 'A' && c <= 'Z') {
+      c = (char)(c - 'A' + 'a');
+    }
+    if (c != lower[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 GRX_Result grx_unicode_property_lookup(const char * name, size_t name_length,
     const char * value, size_t value_length, GRX_PropertyMatch match,
     uint32_t * out_property) {
@@ -425,8 +604,33 @@ GRX_Result grx_unicode_property_lookup(const char * name, size_t name_length,
 
   // The measured Character predicates are spelled with the java prefix.
   // Their complete membership remains part of the Unicode conformance work.
+  if (match == GRX_PROPERTY_DOTNET) {
+    return !value && find_dotnet(name, name_length, out_property)
+        ? GRX_OK : GRX_ERR_SYNTAX;
+  }
+
   int java_predicate = 0;
   if (match == GRX_PROPERTY_JAVA && !value) {
+    // Java takes its predicates with `Is` in front as well, and its binary
+    // Titlecase only that way, in any case. JDK 25 accepts `IsjavaDigit` and
+    // `IsTITLECASE`, and refuses `isjavaDigit`, `Titlecase` and `InTitlecase`.
+    // Both Titlecase spellings are one predicate, kept apart from the
+    // Titlecase_Letter category because a caseless mode widens it further.
+    if (name_length > 2 && memcmp(name, "Is", 2) == 0) {
+      if (spells(name + 2, name_length - 2, "titlecase")) {
+        *out_property = (uint32_t)grx_unicode_property_count + 2;
+        return GRX_OK;
+      }
+      if (name_length > 6 && memcmp(name + 2, "java", 4) == 0) {
+        name += 2;
+        name_length -= 2;
+      }
+    }
+    if (name_length == sizeof "javaTitleCase" - 1
+        && memcmp(name, "javaTitleCase", name_length) == 0) {
+      *out_property = (uint32_t)grx_unicode_property_count + 2;
+      return GRX_OK;
+    }
     if (name_length == sizeof "javaWhitespace" - 1
         && memcmp(name, "javaWhitespace", name_length) == 0) {
       *out_property = (uint32_t)grx_unicode_property_count;
@@ -921,12 +1125,27 @@ static GRX_Result numeric_ranges(const Resolved * resolved, GUNI_Range * out,
   return written <= cap ? GRX_OK : GRX_ERR_LIMIT;
 }
 
+/**
+ * The record whose set a property has: itself, except for Java's Titlecase
+ * predicate, which is `Character.isTitleCase` and so the Lt category.
+ */
+static uint32_t record_of(uint32_t property) {
+  uint32_t category = 0;
+  if (property == grx_unicode_property_count + 2
+      && find_name(grx_unicode_strict_names, grx_unicode_strict_name_count,
+          "Lt", 2, GRX_UPROP_GC, &category)) {
+    return category;
+  }
+  return property;
+}
+
 GRX_Result grx_unicode_property_ranges(
     uint32_t property, GUNI_Range * out, size_t cap, size_t * out_count) {
   if (!out_count || (!out && cap)) {
     return GRX_ERR_INVALID;
   }
   *out_count = 0;
+  property = record_of(property);
   if (property == grx_unicode_property_count) {
     *out_count = JAVA_WHITESPACE_COUNT;
     if (cap < JAVA_WHITESPACE_COUNT) {
@@ -1035,6 +1254,7 @@ GRX_Result grx_unicode_property_ranges(
 }
 
 int grx_unicode_property_contains(uint32_t property, uint32_t codepoint) {
+  property = record_of(property);
   if (property == grx_unicode_property_count + 1) {
     uint32_t base;
     return codepoint == 0x0295
@@ -1083,6 +1303,9 @@ int grx_unicode_property_contains(uint32_t property, uint32_t codepoint) {
 }
 
 const char * grx_unicode_property_name(uint32_t property) {
+  if (property == grx_unicode_property_count + 2) {
+    return "javaTitleCase";
+  }
   if (property == grx_unicode_property_count + 1) {
     return "javaLowerCase";
   }
@@ -1097,6 +1320,7 @@ const char * grx_unicode_property_name(uint32_t property) {
 }
 
 size_t grx_unicode_property_total(uint32_t property) {
+  property = record_of(property);
   if (property == grx_unicode_property_count + 1) {
     uint32_t base;
     return grx_unicode_property_lookup("Lowercase", 9, NULL, 0,
@@ -1118,6 +1342,7 @@ size_t grx_unicode_property_total(uint32_t property) {
 }
 
 uint64_t grx_unicode_property_digest(uint32_t property) {
+  property = record_of(property);
   if (property == grx_unicode_property_count + 1) {
     GUNI_Range ranges[GRX_PROPERTY_RANGES_MAX];
     size_t count = 0;

@@ -61,10 +61,10 @@ JAVA_SHAPED = ("Lu", "Ll", "Lt", "L", "Lower", "javaLowerCase", "IsTitlecase",
 DOTNET_SHAPED = ("Lu", "Ll", "Lt", "L", "Mn", "IsBasicLatin", "IsGreek")
 
 REQUIRED = {
-    "java": tuple(n for n in JAVA_SHAPED if n != "IsTitlecase")
-    + ("Upper", "javaUpperCase", "IsLowercase", "IsUppercase", "IsLu",
-       "gc=Lt"),
-    "dotnet": ("Lu", "Ll", "Lt", "L", "Mn"),
+    "java": JAVA_SHAPED
+    + ("Upper", "javaUpperCase", "javaTitleCase", "IsLowercase",
+       "IsUppercase", "IsLu", "gc=Lt"),
+    "dotnet": DOTNET_SHAPED,
 }
 
 # (flags without the caseless one, flags with it)

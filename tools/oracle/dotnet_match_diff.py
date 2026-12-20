@@ -62,10 +62,6 @@ EXCLUDED = {
     ("(?<5>a)(b)", "ab"): "refused: an explicit group number",
     ("(a)(?<1>b)", "ab"): "refused: an explicit number colliding with an "
                           "unnamed group's",
-    # The `Is` namespace, which is .NET's own block list; the syntax
-    # differential carries the measurement.
-    (r"\p{IsGreek}", "\u03b1"): "refused: an `Is`-prefixed block name",
-    (r"\p{IsBasicLatin}", "a"): "refused: an `Is`-prefixed block name",
 }
 
 

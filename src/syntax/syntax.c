@@ -1047,6 +1047,10 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     .fold = GRX_FOLD_DOTNET,
     .fold_utf = GRX_FOLD_DOTNET,
     .caseless_properties = GRX_CASELESS_PROPERTIES_DOTNET,
+    // The short General_Category names and the named blocks, spelled
+    // exactly: `\p{Letter}`, `\p{lu}`, `\p{Alphabetic}`, `\p{Script=Greek}`,
+    // `\p{InGreek}` and `\p{IsL}` are each refused by 10.0.13.
+    .property_match = GRX_PROPERTY_DOTNET,
     .split = GRX_SPLIT_DOTNET,
     // Measured by general category against .NET 10.0.13: `\p{L}`, `\p{Mn}`,
     // `\p{Nd}` and `\p{Pc}`, no category mixed. This was UTS #18 by

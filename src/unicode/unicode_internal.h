@@ -635,7 +635,8 @@ typedef enum {
    * cased_letter_alias() - so it is a third spelling rule instead.
    */
   GRX_PROPERTY_LOOSE_PERL,
-  GRX_PROPERTY_JAVA ///< Java Pattern aliases measured against JDK 25.
+  GRX_PROPERTY_JAVA, ///< Java Pattern aliases measured against JDK 25.
+  GRX_PROPERTY_DOTNET ///< Short categories and .NET's named blocks, exactly.
 } GRX_PropertyMatch;
 
 /**

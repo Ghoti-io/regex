@@ -208,7 +208,8 @@ static GRX_Result widen_cased_property(
   // predicate is what the JDK widens by.
   if (rule == GRX_CASELESS_PROPERTIES_JAVA
       && (strcmp(name, "Lowercase") == 0 || strcmp(name, "Uppercase") == 0
-          || strcmp(name, "javaLowerCase") == 0)) {
+          || strcmp(name, "javaLowerCase") == 0
+          || strcmp(name, "javaTitleCase") == 0)) {
     members = cased_predicates;
   }
   if (!members) {

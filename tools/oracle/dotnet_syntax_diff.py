@@ -44,17 +44,6 @@ EXCLUDED = {
     "(?<n>a)(?<-n>b)":
         "a balancing group: the reference compiles it, this library refuses "
         "it, and it is deferred to its own work package (dialects.md section 6)",
-    r"\p{IsGreek}":
-        "an `Is`-prefixed block name. The short category names work - "
-        r"`\p{L}`, `\p{Lu}`, `\p{Nd}`, `\p{Cs}` all compile here and there - "
-        "and the `Is` namespace does not, because it is .NET's own and not "
-        r"Unicode's: measured on 10.0.13, `\p{IsGreek}` and "
-        r"`\p{IsBasicLatin}` compile while `\p{IsGreekAndCoptic}` does not, "
-        r"where Java accepts all three. `\p{InGreek}`, `\p{IsL}`, "
-        r"`\p{Letter}` and `\p{lu}` are refused there too, so this is not "
-        "Perl's `Is` re-running the chain and not a loose match either. A "
-        "block list cannot be inferred from four names, so it is excluded "
-        "and named rather than implemented from a guess",
 }
 
 

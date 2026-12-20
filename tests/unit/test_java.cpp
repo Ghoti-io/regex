@@ -1317,6 +1317,36 @@ TEST(JavaCaselessProperties, TheCasePredicatesTakeTitlecaseToo) {
   EXPECT_FALSE(matches_java("(?i)^\\p{Lower}$", "\xC3\x80"));
 }
 
+TEST(JavaProperties, TitlecaseIsTheTitlecaseCategory) {
+  // U+01C5 is Lt. Each spelling and refusal is JDK 25's.
+  for (const char * name : {"IsTitlecase", "IsTITLECASE", "Istitlecase",
+           "IsTitleCase", "javaTitleCase", "IsjavaTitleCase"}) {
+    const std::string pattern = std::string("^\\p{") + name + "}$";
+    EXPECT_TRUE(matches_java(pattern.c_str(), "\xC7\x85")) << name;
+    EXPECT_FALSE(matches_java(pattern.c_str(), "A")) << name;
+    EXPECT_FALSE(matches_java(pattern.c_str(), "a")) << name;
+    // Caselessly it takes every Lowercase and Uppercase letter, U+2170 and
+    // U+00AA (neither of them Ll) among them.
+    for (const char * subject : {"A", "a", "\xE2\x85\xB0", "\xC2\xAA"}) {
+      EXPECT_TRUE(matches_java(("(?i)" + pattern).c_str(), subject)) << name;
+    }
+  }
+  for (const char * name : {"Titlecase", "InTitlecase", "IsTitle_Case",
+           "isTitlecase", "javaTitlecase", "gc=IsTitlecase"}) {
+    const std::string text = std::string("\\p{") + name + "}";
+    EXPECT_EQ(compile_java(text.c_str()), GRX_ERR_SYNTAX) << name;
+  }
+}
+
+TEST(JavaProperties, APredicateTakesIsInFront) {
+  EXPECT_TRUE(matches_java("^\\p{IsjavaLowerCase}$", "a"));
+  EXPECT_TRUE(matches_java("^\\p{IsjavaUpperCase}$", "A"));
+  EXPECT_TRUE(matches_java("^\\p{IsjavaDigit}$", "7"));
+  EXPECT_TRUE(matches_java("^\\p{IsjavaWhitespace}$", "\t"));
+  EXPECT_TRUE(matches_java("^\\p{IsjavaMirrored}$", "("));
+  EXPECT_TRUE(matches_java("(?i)^\\p{IsjavaLowerCase}$", "A"));
+}
+
 TEST(JavaCaselessProperties, NoOtherPropertyIsFolded) {
   // U+017F and U+212A fold to "s" and "k" and are not Basic Latin.
   EXPECT_FALSE(matches_java("(?iu)^\\p{InBasicLatin}$", "\xC5\xBF"));

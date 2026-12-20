@@ -703,25 +703,41 @@ TEST(DotNetCaptures, AnExplicitGroupNumberIsStillRefused) {
   EXPECT_EQ(compile_dotnet("(a)(?<1>b)"), GRX_ERR_SYNTAX);
 }
 
-// **.NET takes short General_Category names and its own `Is` prefix, and
-// nothing else.** `GRX_PROPERTY_STRICT` is not this rule: that is
-// ECMAScript's, where `\p{Letter}` is a canonical alias and so is right to
-// accept, which is why the strictest value of that enum still let two
-// spellings through here. Each expectation is a measured .NET 10.0.13
-// answer; the long name and the lower-cased one are the two this library
-// accepted before the gate existed.
-TEST(DotNetClasses, OnlyShortCategoryNamesAndTheIsPrefix) {
+// **.NET takes short General_Category names and its named blocks, exactly.**
+// Each expectation is a measured .NET 10.0.13 answer.
+TEST(DotNetClasses, OnlyShortCategoryNamesAndNamedBlocks) {
   EXPECT_EQ(compile_dotnet("\\p{Lu}"), GRX_OK);
   EXPECT_EQ(compile_dotnet("\\p{Nd}"), GRX_OK);
   EXPECT_EQ(compile_dotnet("\\p{L}"), GRX_OK);
   GRX_Error error;
   EXPECT_EQ(compile_dotnet("\\p{Letter}", &error), GRX_ERR_SYNTAX);
   EXPECT_EQ(error.diag, GRX_DIAG_UNKNOWN_PROPERTY);
-  EXPECT_EQ(compile_dotnet("\\p{lu}"), GRX_ERR_SYNTAX);
-  EXPECT_EQ(compile_dotnet("\\p{Alphabetic}"), GRX_ERR_SYNTAX);
-  EXPECT_EQ(compile_dotnet("\\p{Script=Greek}"), GRX_ERR_SYNTAX);
-  EXPECT_EQ(compile_dotnet("\\p{InGreek}"), GRX_ERR_SYNTAX);
-  EXPECT_EQ(compile_dotnet("\\p{IsL}"), GRX_ERR_SYNTAX);
+  for (const char * pattern : {"\\p{lu}", "\\p{Alphabetic}",
+           "\\p{Script=Greek}", "\\p{Greek}", "\\p{InGreek}", "\\p{IsL}",
+           "\\p{isGreek}", "\\p{Isgreek}", "\\p{IsGreekAndCoptic}",
+           "\\p{IsBasic_Latin}", "\\p{Is Greek}", "\\p{IsLinearBSyllabary}",
+           "\\p{IsCyrillicSupplementary}"}) {
+    EXPECT_EQ(compile_dotnet(pattern), GRX_ERR_SYNTAX) << pattern;
+  }
+}
+
+TEST(DotNetClasses, ANamedBlockIsItsRange) {
+  // U+1F00 is Greek script and outside the Greek block; U+0374 is inside it
+  // and Common script.
+  EXPECT_TRUE(matches_dotnet("^\\p{IsGreek}$", "\xCD\xB4"));
+  EXPECT_TRUE(matches_dotnet("^\\p{IsGreekandCoptic}$", "\xCD\xB4"));
+  EXPECT_FALSE(matches_dotnet("^\\p{IsGreek}$", "\xE1\xBC\x80"));
+  EXPECT_TRUE(matches_dotnet("^\\p{IsBasicLatin}$", "a"));
+  EXPECT_TRUE(matches_dotnet("^\\P{IsBasicLatin}$", "\xC2\x80"));
+  EXPECT_TRUE(matches_dotnet("^[\\p{IsLatin-1Supplement}-[\\p{Ll}]]$", "\xC3\x80"));
+  EXPECT_FALSE(matches_dotnet("^[\\p{IsLatin-1Supplement}-[\\p{Ll}]]$", "\xC3\xA0"));
+  EXPECT_TRUE(matches_dotnet("^\\p{IsCombiningMarksforSymbols}$", "\xE2\x83\x90"));
+  EXPECT_TRUE(matches_dotnet("^\\p{IsPrivateUse}$", "\xEE\x80\x80"));
+  for (const char * pattern : {"\\p{IsHighSurrogates}",
+           "\\p{IsHighPrivateUseSurrogates}", "\\p{IsLowSurrogates}",
+           "\\p{IsSpecials}", "\\p{IsPrivateUseArea}"}) {
+    EXPECT_EQ(compile_dotnet(pattern), GRX_OK) << pattern;
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -943,4 +959,9 @@ TEST(DotNetCaselessProperties, AnyOtherPropertyIsClosedByLowercaseMapping) {
   EXPECT_FALSE(matches_dotnet("(?i)^\\p{Mn}$", "\xCE\xB9"));
   EXPECT_TRUE(matches_dotnet("(?i)^\\P{Mn}$", "\xCE\xB9"));
   EXPECT_TRUE(matches_dotnet("(?i)^\\p{Mn}$", "\xCD\x85"));
+  // A named block too: U+212A lowercases to "k", U+017F to itself.
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{IsBasicLatin}$", "\xE2\x84\xAA"));
+  EXPECT_FALSE(matches_dotnet("(?i)^\\p{IsBasicLatin}$", "\xC5\xBF"));
+  EXPECT_TRUE(matches_dotnet("(?i)^\\p{IsGreek}$", "\xE2\x84\xA6"));
+  EXPECT_FALSE(matches_dotnet("^\\p{IsGreek}$", "\xE2\x84\xA6"));
 }
