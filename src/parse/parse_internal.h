@@ -1318,6 +1318,28 @@ GRX_Result grx_parse_pattern(const char * pattern, size_t length,
     const GRX_Allocator * allocator, GRX_Error * out_error,
     GRX_Pattern ** out_pattern);
 
+/**
+ * @brief Parse a pattern from text in any encoding.
+ *
+ * grx_parse_pattern() reads UTF-8, so text in another encoding is rewritten
+ * for it here, and every offset it reports or stores is turned back into one
+ * in the caller's units before anybody sees it. See source.c.
+ *
+ * @param source The text. Never NULL here; its fields are checked.
+ * @param syntax The dialect to read it in.
+ * @param options GRX_Option bits.
+ * @param dialect Edition and features, or NULL.
+ * @param limits Caps to apply. Never NULL here.
+ * @param allocator Allocator to use. Never NULL here.
+ * @param out_error Receives the failure position and message. May be NULL.
+ * @param out_pattern Receives the parsed pattern on success.
+ * @return GRX_OK or a failure code.
+ */
+GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
+    uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    GRX_Error * out_error, GRX_Pattern ** out_pattern);
+
 #ifdef __cplusplus
 }
 #endif

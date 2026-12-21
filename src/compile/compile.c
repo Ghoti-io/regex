@@ -323,6 +323,15 @@ GRX_Result grx_regex_compile_with_allocator(const char * pattern,
     size_t length, GRX_Syntax syntax, uint32_t options,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Regex ** out_regex) {
+  const GRX_TextView text = {pattern, length, GRX_TEXT_UTF8};
+  return grx_regex_compile_text(&text, syntax, options, NULL, limits,
+      allocator, out_error, out_regex);
+}
+
+GRX_Result grx_regex_compile_text(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    GRX_Error * out_error, GRX_Regex ** out_regex) {
   if (!out_regex) {
     return GRX_ERR_INVALID;
   }
@@ -339,8 +348,8 @@ GRX_Result grx_regex_compile_with_allocator(const char * pattern,
   }
 
   GRX_Pattern * parsed = NULL;
-  GRX_Result result = grx_pattern_parse_with_allocator(pattern, length, syntax,
-      options, limits, allocator, out_error, &parsed);
+  GRX_Result result = grx_pattern_parse_text(pattern, syntax, options, dialect,
+      limits, allocator, out_error, &parsed);
   if (result != GRX_OK) {
     if (result == GRX_ERR_OOM && (!out_error || out_error->diag == GRX_DIAG_NONE))
       grx_error_set(out_error, result, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);

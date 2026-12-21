@@ -188,7 +188,7 @@ std::vector<Row> gap_rows() {
 
 /** The ids whose cases are C++ below rather than rows of the file. */
 const char * const CODE_GAPS[] = {
-    "ES-11", "ES-12", "ES-13", "ES-14", "ES-15"};
+    "ES-11", "ES-12", "ES-13", "ES-14"};
 
 GRX_Limits steps(size_t max_steps) {
   GRX_Limits limits;
@@ -320,7 +320,7 @@ TEST(EcmascriptGaps, ARunningMatchCannotBeInterrupted) {
   EXPECT_EQ(calls, 0) << "ES-13 is fixed: the caller's hook ran";
 }
 
-// ES-14 and ES-15, and the gaps that will be closed by a new entry point
+// ES-14, and the gaps that will be closed by a new entry point
 // rather than by a changed answer (ES-06, ES-07, ES-11, ES-12, ES-13): no
 // case above can see an API arrive, so these pin the API as it stands.
 TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
@@ -338,12 +338,13 @@ TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
   const std::set<std::string> compile = {"grx_facts_init",
       "grx_regex_capture_count", "grx_regex_capture_index",
       "grx_regex_capture_name", "grx_regex_compile",
-      "grx_regex_compile_pattern", "grx_regex_compile_with_allocator",
+      "grx_regex_compile_pattern", "grx_regex_compile_text",
+      "grx_regex_compile_with_allocator",
       "grx_regex_dump", "grx_regex_facts", "grx_regex_free",
       "grx_regex_program_size", "grx_regex_syntax"};
   EXPECT_EQ(declared("compile.h"), compile)
       << "compile.h changed: see whether ES-14 (a compile that can be polled) "
-         "or ES-15 (an edition argument) is now closed";
+         "is now closed";
 
   // ES-06: no entry point takes 16-bit code units.
   for (const char * header : {"exec.h", "compile.h", "subst.h", "pattern.h"}) {
@@ -351,8 +352,6 @@ TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
         std::string(GRX_REPO_ROOT) + "/include/ghoti.io/regex/" + header);
     EXPECT_EQ(text.find("uint16_t"), std::string::npos) << header;
     EXPECT_EQ(text.find("char16_t"), std::string::npos) << header;
-    // ES-15: nothing names an edition.
-    EXPECT_EQ(text.find("edition"), std::string::npos) << header;
   }
 
   // A new member is the other way a hook or a budget could arrive.

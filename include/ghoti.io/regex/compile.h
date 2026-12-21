@@ -93,6 +93,28 @@ GRX_API GRX_Result grx_regex_compile_with_allocator(const char * pattern,
     GRX_Error * out_error, GRX_Regex ** out_regex);
 
 /**
+ * @brief Compile a pattern given as text in any encoding, in a chosen edition.
+ *
+ * grx_pattern_parse_text() and grx_regex_compile_pattern() in one call.
+ *
+ * @param pattern The pattern text. NULL is invalid.
+ * @param syntax The dialect to read it in.
+ * @param options @ref GRX_Option bits, or GRX_OPT_NONE.
+ * @param dialect Which edition and features. NULL is the newest edition.
+ * @param limits Caps to apply. NULL uses grx_limits_default().
+ * @param allocator Allocator for the regex. NULL uses the default.
+ * @param out_error Receives the failure position, in units of `pattern`, and
+ *   the message. Optional.
+ * @param out_regex Receives the compiled regex on success.
+ * @return GRX_OK, GRX_ERR_SYNTAX, GRX_ERR_UNSUPPORTED, GRX_ERR_LIMIT,
+ *   GRX_ERR_INVALID, or GRX_ERR_OOM.
+ */
+GRX_API GRX_Result grx_regex_compile_text(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    GRX_Error * out_error, GRX_Regex ** out_regex);
+
+/**
  * @brief Compile an already-parsed pattern.
  *
  * The pattern is read, not consumed: the caller still owns it afterwards and

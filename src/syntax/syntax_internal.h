@@ -1079,6 +1079,16 @@ typedef struct GRX_Profile {
    */
   int subject_is_utf16;
   /**
+   * The first and last published edition this dialect can be read as, or
+   * zeros for a dialect with none.
+   *
+   * What GRX_DialectOptions::edition is checked against. Every edition in the
+   * span reads a pattern alike; the one that does not is where a rule first
+   * has to ask which was chosen, and the choice has to reach it then.
+   */
+  uint32_t edition_first;
+  uint32_t edition_last;
+  /**
    * An empty subject has a grapheme cluster boundary at offset 0.
    *
    * `\b{g}` against "" is a match at 0-0 on JDK 25 and no match in perl

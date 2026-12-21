@@ -246,6 +246,17 @@ typedef enum {
    */
   GRX_DIAG_PREVIOUS_SUBSTITUTE_UNAVAILABLE,
 
+  /**
+   * @brief GRX_DialectOptions named an edition this library does not have.
+   *
+   * GRX_ERR_UNSUPPORTED. A dialect whose rules are not published in editions
+   * has none to name.
+   */
+  GRX_DIAG_EDITION_NOT_SUPPORTED,
+
+  /** GRX_DialectOptions asked for a feature the dialect does not have. */
+  GRX_DIAG_FEATURE_NOT_SUPPORTED,
+
   GRX_DIAG_COUNT ///< Closes the enum; not a diagnostic.
 } GRX_Diag;
 
@@ -272,6 +283,40 @@ GRX_API const char * grx_diag_string(GRX_Diag diag);
 #define GRX_NPOS ((size_t)-1)
 
 /**
+ * @brief How the characters of a @ref GRX_TextView are stored.
+ */
+typedef enum {
+  /**
+   * Bytes of UTF-8. An unpaired surrogate may appear in its three-byte form
+   * where the caller has asked for that (GRX_OPT_WTF8); a pair of them may
+   * not, because a pair is one four-byte character.
+   */
+  GRX_TEXT_UTF8 = 0,
+  /** One byte per character, U+0000 to U+00FF: the low half of UTF-16. */
+  GRX_TEXT_LATIN1,
+  /**
+   * `uint16_t` code units in the machine's own byte order, any sequence of
+   * them: an unpaired surrogate is text here, as it is in JavaScript.
+   */
+  GRX_TEXT_UTF16,
+  GRX_TEXT_ENCODING_COUNT ///< Closes the enum; not an encoding.
+} GRX_TextEncoding;
+
+/**
+ * @brief Text the caller owns, in the encoding the caller has it in.
+ *
+ * A borrowed view: nothing here is copied, freed or kept past the call it is
+ * passed to. An offset into a view counts its own units - bytes for UTF-8 and
+ * Latin-1, 16-bit code units for UTF-16.
+ */
+typedef struct GRX_TextView {
+  const void * data;  ///< The first unit. May be NULL only when `length` is 0.
+                      ///< For GRX_TEXT_UTF16, aligned as a `uint16_t`.
+  size_t length;      ///< How many units, not how many bytes.
+  GRX_TextEncoding encoding; ///< How the units are to be read.
+} GRX_TextView;
+
+/**
  * @brief Where a compile failed, and why, in terms the caller can show a user.
  *
  * Filled in only on failure. On success every field is left as
@@ -288,10 +333,10 @@ GRX_API const char * grx_diag_string(GRX_Diag diag);
 typedef struct GRX_Error {
   GRX_Result code;   ///< The failing result code.
   GRX_Diag diag;     ///< Which specific failure, for a test or a caller.
-  size_t offset;     ///< Byte offset into pattern or replacement template
-                     ///< (per operation), or GRX_NPOS; Java's
-                     ///< UTF-16 diagnostic indices are not used here.
-  size_t length;     ///< Bytes spanned by the construct, or 0 if unknown.
+  size_t offset;     ///< Offset into pattern or replacement template
+                     ///< (per operation), or GRX_NPOS. In bytes, or in the
+                     ///< units of the GRX_TextView the pattern came in.
+  size_t length;     ///< Units spanned by the construct, or 0 if unknown.
   char message[192]; ///< NUL-terminated English description.
 } GRX_Error;
 
@@ -320,7 +365,8 @@ GRX_API void grx_error_clear(GRX_Error * error);
  * documentation/design.md section 6.2 for the table of where each is checked.
  */
 typedef struct GRX_Limits {
-  size_t max_pattern_length; ///< Longest accepted pattern, in bytes.
+  size_t max_pattern_length; ///< Longest accepted pattern, in bytes, or in the
+                             ///< units of the GRX_TextView it came in.
   size_t max_nesting_depth;  ///< Cap on nested groups and alternations.
   size_t max_nodes;          ///< Cap on parsed syntax-tree nodes.
   size_t max_program_size;   ///< Cap on compiled instructions.

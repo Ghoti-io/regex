@@ -829,6 +829,11 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     // matches half a pair, which is dialects.md section 6.1's deviation and
     // not something an encoding option can reconcile.
     .subject_is_utf16 = 1,
+    // Clause 22.2 of the 17th differs from the 16th in wording alone;
+    // documentation/ecmascript-audit.md section 1 is the comparison. The 15th
+    // has neither modifiers nor duplicate group names, so it is not here.
+    .edition_first = 16,
+    .edition_last = 17,
     // String.prototype.replace's grammar, GetSubstitution (22.1.3.19.1).
     // No case operators and no `${n}`: both are Perl spellings ECMAScript
     // never took. `$<name>` is conditional on the pattern having named
@@ -1356,6 +1361,14 @@ GRX_Result grx_syntax_spec(GRX_Syntax syntax, GRX_SyntaxSpec * out_spec) {
 
   *out_spec = spec_table[syntax];
   return GRX_OK;
+}
+
+uint32_t grx_syntax_edition(GRX_Syntax syntax) {
+  if ((unsigned)syntax >= (unsigned)GRX_SYNTAX_COUNT) {
+    return 0;
+  }
+
+  return profiles[syntax].edition_last;
 }
 
 const char * grx_syntax_name(GRX_Syntax syntax) {

@@ -576,6 +576,42 @@ GRX_API GRX_Result grx_syntax_spec(
     GRX_Syntax syntax, GRX_SyntaxSpec * out_spec);
 
 /**
+ * @brief Which published version of a dialect to read a pattern in.
+ *
+ * For a front end that has to answer as one edition of a standard and not as
+ * whatever this version of the library calls current. Zero-initialised, or a
+ * NULL pointer to one, is the newest edition with no optional feature.
+ *
+ * ECMAScript has editions: 16 and 17 are accepted, and they read every
+ * pattern alike, because no rule of ECMA-262 clause 22.2 changed between
+ * them. Any other number, and any number at all for a dialect that is not
+ * published in editions, is GRX_ERR_UNSUPPORTED with
+ * GRX_DIAG_EDITION_NOT_SUPPORTED: an answer from another edition is not
+ * given silently.
+ */
+typedef struct GRX_DialectOptions {
+  uint32_t edition;  ///< The edition's number, or 0 for the newest.
+  /**
+   * @brief Optional features to switch on, beyond the edition.
+   *
+   * Pattern syntax that is proposed and not yet in any edition. No dialect
+   * has one today, so every bit is GRX_ERR_UNSUPPORTED with
+   * GRX_DIAG_FEATURE_NOT_SUPPORTED. These are not GRX_Feature bits, which say
+   * what a dialect has rather than what a caller asks for.
+   */
+  uint64_t features;
+} GRX_DialectOptions;
+
+/**
+ * @brief The newest edition of a dialect that this library reads.
+ *
+ * @param syntax The dialect.
+ * @return The edition's number, or 0 for a dialect that is not published in
+ *   editions or a value out of range.
+ */
+GRX_API uint32_t grx_syntax_edition(GRX_Syntax syntax);
+
+/**
  * @brief The short name of a dialect, as a caller would write it.
  *
  * The returned string is statically allocated and must not be freed.

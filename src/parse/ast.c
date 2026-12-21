@@ -461,11 +461,23 @@ GRX_Result grx_pattern_parse_with_allocator(const char * pattern,
     size_t length, GRX_Syntax syntax, uint32_t options,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Pattern ** out_pattern) {
+  const GRX_TextView text = {pattern, length, GRX_TEXT_UTF8};
+  return grx_pattern_parse_text(&text, syntax, options, NULL, limits,
+      allocator, out_error, out_pattern);
+}
+
+GRX_Result grx_pattern_parse_text(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    GRX_Error * out_error, GRX_Pattern ** out_pattern) {
   if (!out_pattern) {
     return GRX_ERR_INVALID;
   }
   *out_pattern = NULL;
   grx_error_clear(out_error);
+  if (!pattern) {
+    return GRX_ERR_INVALID;
+  }
 
   GRX_Limits defaults;
   if (!limits) {
@@ -476,8 +488,8 @@ GRX_Result grx_pattern_parse_with_allocator(const char * pattern,
     allocator = grx_allocator_default();
   }
 
-  return grx_parse_pattern(pattern, length, syntax, options, limits,
-      allocator, out_error, out_pattern);
+  return grx_parse_source(pattern, syntax, options, dialect, limits, allocator,
+      out_error, out_pattern);
 }
 
 GRX_Syntax grx_pattern_syntax(const GRX_Pattern * pattern) {

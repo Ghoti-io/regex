@@ -185,6 +185,31 @@ GRX_API GRX_Result grx_pattern_parse_with_allocator(const char * pattern,
     GRX_Error * out_error, GRX_Pattern ** out_pattern);
 
 /**
+ * @brief Parse a pattern given as text in any encoding, in a chosen edition.
+ *
+ * What grx_pattern_parse_with_allocator() does, for a caller whose strings are
+ * not UTF-8. The same pattern gives the same tree whichever encoding it comes
+ * in, and every offset - in `out_error`, in a dump, in an error from a later
+ * grx_regex_compile_pattern() - counts units of `pattern`, and so does
+ * GRX_Limits::max_pattern_length.
+ *
+ * @param pattern The pattern text. NULL is invalid.
+ * @param syntax The dialect to read it in.
+ * @param options @ref GRX_Option bits, or GRX_OPT_NONE.
+ * @param dialect Which edition and features. NULL is the newest edition.
+ * @param limits Caps to apply. NULL uses grx_limits_default().
+ * @param allocator Allocator for the pattern. NULL uses the default.
+ * @param out_error Receives the failure position and message. Optional.
+ * @param out_pattern Receives the parsed pattern on success.
+ * @return GRX_OK, GRX_ERR_SYNTAX, GRX_ERR_UNSUPPORTED, GRX_ERR_LIMIT,
+ *   GRX_ERR_INVALID, or GRX_ERR_OOM.
+ */
+GRX_API GRX_Result grx_pattern_parse_text(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    GRX_Error * out_error, GRX_Pattern ** out_pattern);
+
+/**
  * @brief The dialect a pattern was parsed in.
  *
  * @param pattern The pattern. NULL returns GRX_SYNTAX_COUNT.

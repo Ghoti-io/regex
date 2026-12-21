@@ -12,6 +12,12 @@ the first caller are gaps for the second.
 
 ## 1. The edition
 
+A caller names the edition it wants in `GRX_DialectOptions`, which
+`grx_pattern_parse_text()` and `grx_regex_compile_text()` take: 16 and 17 are
+accepted, 0 is the newest, and any other number is refused rather than answered
+from another edition. The feature bits beside it are for proposed syntax; there
+is none, so each is refused.
+
 The dialect is written against the 16th edition. Clause 22.2 of the 17th was
 compared with it line by line. Every difference is editorial: rewording of
 algorithm steps, and types added to the String Iterator's internal slots. No
@@ -86,13 +92,14 @@ answer of every row in the file.
 | ES-12 | A search that runs out of budget keeps no state and cannot be continued | - | every further call stops at the same step |
 | ES-13 | Nothing can interrupt a running ECMAScript match | - | the callout fires only at `(?C)`, which the dialect does not have |
 | ES-14 | A compile cannot be polled or interrupted | - | `grx_regex_compile_with_allocator()` takes no hook |
-| ES-15 | The front end takes no edition or feature argument | - | the edition is fixed by the library version |
 
 ES-08, ES-09 and ES-10 were wrong answers under any caller and are fixed: a
 backreference under `i` now compares by the folding in force where it stands,
 and a repetition count is read whole, however long, and refused when it is
-past a limit. Their cases are ordinary tests (`tests/unit/test_exec.cpp`,
-`tests/unit/test_limits.cpp`) and their ids are not reused.
+past a limit. ES-15 was that no edition or feature could be asked for; section
+1 is how one is. Their cases are ordinary tests (`tests/unit/test_exec.cpp`,
+`tests/unit/test_limits.cpp`, `tests/unit/test_text.cpp`) and their ids are not
+reused.
 
 ## 5. What a JavaScript host must do today
 
