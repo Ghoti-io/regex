@@ -44,6 +44,7 @@
 
 #include "../core/core_internal.h"
 #include "../ir/lower_internal.h"
+#include "../exec/units_internal.h"
 #include "../exec/vimnfa_internal.h"
 #include "compile_internal.h"
 
@@ -217,6 +218,21 @@ GRX_Result grx_compile_program(const GRX_Pattern * pattern,
     // rather than of the tree it came from.
     regex->facts.program_size = regex->program.insts.count;
     regex->facts.capture_count = regex->capture_count;
+  }
+  if (result == GRX_OK && (regex->program.flags & GRX_PROGRAM_UTF16)) {
+    // One engine runs it, and that one has a prefilter of its own: every one
+    // below is about bytes of UTF-8.
+    result = grx_units_build(
+        regex, (regex->options & GRX_OPT_ANCHORED) != 0, &regex->units);
+    if (result != GRX_OK) {
+      result = grx_error_set(out_error, result,
+          result == GRX_ERR_LIMIT             ? GRX_DIAG_LIMIT_PROGRAM_SIZE
+              : result == GRX_ERR_UNSUPPORTED ? GRX_DIAG_CONSTRUCT_NOT_IMPLEMENTED
+                                              : GRX_DIAG_OUT_OF_MEMORY,
+          GRX_NPOS, 0);
+    }
+  }
+  else if (result == GRX_OK) {
     // The prefilter is one of those, and the only fact an engine reads back:
     // it is kept on the program because that is what a search is handed.
     regex->program.first_bytes_known
@@ -459,6 +475,7 @@ void grx_regex_free(GRX_Regex * regex) {
     gcu_allocator_free(allocator, regex->mark_names);
   }
   grx_vimnfa_free(regex->vimnfa);
+  grx_units_free(regex->units);
   grx_program_clear(&regex->program);
   gcu_allocator_free(allocator, regex);
 }

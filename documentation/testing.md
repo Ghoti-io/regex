@@ -383,15 +383,26 @@ spans, and both dump outputs.
 
 ### The ECMAScript gap cases
 
-[ecmascript-audit.md](ecmascript-audit.md) lists where the ECMAScript front
-end falls short of what a JavaScript engine needs, and each entry is an
-expected failure: `tests/unit/test_ecmascript_gaps.cpp`, with the cases that
-are a pattern and a subject in `tests/data/ecmascript_gaps/gaps.tsv`. It is
-kept apart from `known-gaps.txt` because these differences cannot all be
-written as vectors: the required offsets may be in UTF-16 units, and some are
-about the API. A case that starts giving the required answer fails, and so
-does one that gives a third answer. `make check-oracle-ecmascript-gaps` asks
-V8, JavaScriptCore and SpiderMonkey for every row's required answer.
+[ecmascript-audit.md](ecmascript-audit.md) lists where the UTF-8 entry points
+differ from what a JavaScript engine needs.
+`tests/unit/test_ecmascript_gaps.cpp` holds them, with the cases that are a
+pattern and a subject in `tests/data/ecmascript_gaps/gaps.tsv`. It is kept
+apart from `known-gaps.txt` because these differences cannot all be written as
+vectors: the required offsets may be in UTF-16 units, and some are about the
+API. Each row is asked twice. `run.h` must give the required answer, and
+`exec.h` must give the one recorded: a case that starts giving the required
+answer there fails, and so does one that gives a third.
+`make check-oracle-ecmascript-gaps` asks V8, JavaScriptCore and SpiderMonkey
+for every row's required answer.
+
+### The vectors in code units
+
+`tests/conformance/test_units.cpp` runs every ECMAScript vector through
+`run.h`. The subject and the expected spans are turned back into UTF-16, which
+is what the reference was given, and each record is searched in one step, in
+steps of one unit of work and of seven, over Latin-1 where the text fits, and
+changing width between steps. Every way must give the reference's answer and
+report the same work.
 
 ## 5. The semantic probe suite
 
@@ -2143,6 +2154,26 @@ engine can run (a backreference, until WP-08), a pattern *both* sides reject,
 and a surrogate position. A pattern only *one* side rejects is a
 disagreement and is reported.
 
+### The differential in code units
+
+`make check-oracle-units` runs `tools/oracle/units_diff.py`, which asks what the
+check above has to skip. The patterns and subjects are made mostly of
+surrogates, of both kinds, alone and in pairs, with and without `u`; a search
+starts at any index, inside a pair included, and is a first match, a sticky one
+or every match; and this library makes it in steps of a random size. Offsets
+are compared as code units, with nothing converted.
+
+V8, JavaScriptCore and SpiderMonkey each answer every row, and the engines
+disagree with each other in about one row in two hundred, nearly always
+JavaScriptCore with the other two. A row they agree on has to be this library's
+answer; on the others it has to side with one of them, and the split is printed.
+Two things engines do that ECMA-262 rules out are recognized rather than
+compared, and `KNOWN` in the script holds a row for each that fails when an
+engine stops doing it. The rows set aside that way are counted, about ten in
+sixty thousand, and the run fails if they pass one in a thousand.
+
+Eight seeds of sixty thousand rows found no disagreement on 2026-12-21.
+
 ### The differential syntax check
 
 `make check-oracle-syntax` runs `tools/oracle/syntax_diff.py`, which asks this
@@ -2910,6 +2941,7 @@ when the gate changes:
 | `Conformance.EveryVectorAgreesWithItsOracle` | the lazy DFA dropped from the engine list | non-zero, "no vector was answered by the lazy DFA" - and all 87,215 still pass, which is the point |
 | `Compile.AConditionalWithNoElseIsAnAlternativeOfLengthZero` | the non-assertion conditional routed back to the alternation stages, which is the defect as it stood | non-zero, `min_length` 5 against 4 and `can_match_empty` false against true; the two-branch control rows keep passing |
 | `Match.AWindowShorterThanTheShortestMatchCostsNoEngineAtAll` | the length prefilter's condition forced false | non-zero, `GRX_ERR_LIMIT` where `GRX_OK` is expected and 2 steps where 0 is |
+| `check-oracle-units` | an empty match at an index inside a pair, with `u`, left ending where its character begins | non-zero; 446 of 60,000 rows disagree, and 289 more pass the ceiling on rows set aside |
 | `check-layout-page` | a tracked file in a new directory under `src/`, whose only mention in the block is the file `src/regex.c` | non-zero, naming the directory and the file; the first version of the gate passed this |
 | `check-layout-page` | a new file directly in `tests/`, a directory the block covers by naming its files one by one | non-zero, naming the file |
 | `check-layout-page` | an entry pointing at a directory that is not in the tree | non-zero, both that the path is absent and that the real directory is now unreached |

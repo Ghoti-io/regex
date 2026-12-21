@@ -278,6 +278,22 @@ run_case grx_match 0 "$MATCH_ROWS" ecmascript bitstate
 run_case grx_match 0 "$MATCH_ROWS" ecmascript auto all
 run_case grx_match 0 "$MATCH_ROWS" re2
 
+UNITS_ROWS=$(stdin_file units <<'EOF'
+	search	0	3	0028002e0029002b	d83dde000061
+u	sticky	1	1	0028002e0029	d83dde000061
+iu	all	0	7	0028003f003a00610029002a	0061004100620061
+	search	0	1	0028	0061
+	search	0	1	xyz	0061
+EOF
+)
+run_case grx_units 0 "$UNITS_ROWS"
+if [ "$(sed -n 1p "$WORK/out")" != "[[[0,3],[2,3]]]" ] \
+    || [ "$(sed -n 2p "$WORK/out")" != "[[[1,2],[0,2]]]" ] \
+    || [ "$(sed -n 4p "$WORK/out")" != '"syntax"' ] \
+    || [ "$(sed -n 5p "$WORK/out")" != '"malformed"' ]; then
+  fail_case grx_units
+fi
+
 # The explicit scratch-work budget reaches every search mode, including the
 # search-next calls in an all-matches request. Malformed caps fail before input.
 run_case grx_match 0 "$MATCH_ROWS" ecmascript --max-steps=1

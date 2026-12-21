@@ -1079,6 +1079,14 @@ typedef struct GRX_Profile {
    */
   int subject_is_utf16;
   /**
+   * The dialect's patterns can be run over UTF-16 text itself.
+   *
+   * What GRX_OPT_UTF16 asks for: that lowering this dialect leaves only
+   * instructions the code-unit engine has, and that its rule for what a
+   * character is without GRX_OPT_UTF is that engine's.
+   */
+  int runs_over_utf16;
+  /**
    * The first and last published edition this dialect can be read as, or
    * zeros for a dialect with none.
    *

@@ -82,13 +82,15 @@ GRX_Result grx_parse_peek(
   }
 
   // The pattern is read as UTF-8 whatever the dialect, because that is the
-  // encoding the caller handed over. A dialect defined over UTF-16 code
-  // units - ECMAScript without `u` - therefore sees an astral character as
-  // one code point rather than two, which is a deviation and is recorded as
-  // one in documentation/dialects.md section 6.
+  // encoding the caller handed over or what source.c rewrote it to. A dialect
+  // defined over UTF-16 code units - ECMAScript without `u` - therefore sees
+  // an astral character as one code point rather than two, which is a
+  // deviation and is recorded as one in documentation/dialects.md section 6.
+  // Under GRX_OPT_UTF16 it is two: source.c has written each half as a
+  // character of its own.
   size_t width = grx_unicode_utf8_decode(parser->text + parser->position,
       parser->length - parser->position,
-      (parser->options & GRX_OPT_WTF8) != 0, out_codepoint);
+      (parser->options & (GRX_OPT_WTF8 | GRX_OPT_UTF16)) != 0, out_codepoint);
   if (!width) {
     return GRX_ERR_SYNTAX;
   }

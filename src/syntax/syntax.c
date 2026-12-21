@@ -832,6 +832,7 @@ static const GRX_Profile profiles[GRX_SYNTAX_COUNT] = {
     // Clause 22.2 of the 17th differs from the 16th in wording alone;
     // documentation/ecmascript-audit.md section 1 is the comparison. The 15th
     // has neither modifiers nor duplicate group names, so it is not here.
+    .runs_over_utf16 = 1,
     .edition_first = 16,
     .edition_last = 17,
     // String.prototype.replace's grammar, GetSubstitution (22.1.3.19.1).

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Ask three engines for the required answer of every ECMAScript gap row.
 
-tests/data/ecmascript_gaps/gaps.tsv says, for each case this library gets
-wrong, what ECMA-262 requires. That column was written from the specification,
+tests/data/ecmascript_gaps/gaps.tsv says, for each case this library's UTF-8
+entry points get wrong, what ECMA-262 requires. That column was written from the specification,
 and this is what checks it: V8, JavaScriptCore and SpiderMonkey are each asked
 every row. An engine named in a row's last column is known to answer otherwise,
 and it fails here if it stops doing so.

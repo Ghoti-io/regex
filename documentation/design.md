@@ -109,13 +109,13 @@ record when one of them is wanted.
   rest of the suite streams because its input is a file of unknown size; a
   subject here is a string the caller already holds. (`development.md`
   records the same decision for the scaffold.)
-- **UTF-16 or UTF-32 subjects.** Subjects are UTF-8 or bytes (§5.1). Offsets
-  are byte offsets. ECMAScript's `lastIndex` and the `d` flag's indices are
-  UTF-16 code-unit offsets; that is a documented deviation, and a caller who
-  needs them converts. Lone surrogates, which a JavaScript string can hold,
-  cannot occur in UTF-8; `GRX_OPT_WTF8` admits them with `u` or `v` only.
-  [ecmascript-audit.md](ecmascript-audit.md) lists what this costs a
-  JavaScript engine.
+- **UTF-32 subjects, and UTF-16 for every dialect.** Subjects are UTF-8 or
+  bytes (§5.1) and offsets are byte offsets. ECMAScript is the exception: a
+  JavaScript engine's strings are UTF-16, its offsets are code units, and no
+  conversion gives its answers, because half of a surrogate pair is a position
+  its matches have. `GRX_OPT_UTF16` and `run.h` are for that caller (§3.7). Java
+  and .NET count the same units and have the same positions, and are not built:
+  [work-packages.md](work-packages.md) WP-49.
 - **Locale-dependent behaviour.** Nothing consults `LC_*`. POSIX collating
   elements (`[[.ch.]]`) and equivalence classes (`[[=a=]]`) are accepted only
   for single characters. Every dialect's "current locale" is Unicode.
@@ -795,6 +795,50 @@ character (Perl, PCRE2, Python), or advance one character unconditionally
 result code is reserved for things that went wrong, and `GRX_ERR_LIMIT` is
 one of them.
 
+### 3.7 The code-unit engine
+
+`GRX_OPT_UTF16` compiles a pattern for one engine that the others here are not
+alternatives to, `src/exec/exec_units.c`. It reads UTF-16 and Latin-1, counts
+in code units, and can stop at any point and go on. Those are two requirements
+of one caller, a JavaScript engine, and they were built together because both
+are about the engine's inner loop.
+
+**It is a second engine and not a mode of the backtracker.** The backtracker
+reads bytes in several hundred places, calls itself for an assertion's body,
+and carries the semantics of thirteen dialects. Either change to it would have
+been a cost to every dialect for the sake of one. ECMAScript lowers to
+twenty-odd instructions, and an engine for those is small enough to be written
+around the two requirements. Any other instruction is refused when the pattern
+is compiled.
+
+**What a character is** is the mode's only semantic difference. Without
+`GRX_OPT_UTF` it is a code unit, and the pattern is read the same way: a
+literal astral character is two atoms, because the source is rewritten so
+that the parser sees two characters. With it a character is a code point, and an
+unpaired surrogate is one. Every position the engine can hold is then at a
+character's edge, so nothing has to check for the inside of a pair.
+
+**The state is data.** Slots, and two stacks: the choices left to try, and a
+trail of what each slot held before it was overwritten. An assertion is an
+entry on the first stack, so a nested one is not a nested call. A successful
+assertion cuts that stack back to its own entry, which costs nothing whatever its
+body left there, and leaves the trail, which is how a later failure still
+undoes the captures the body made. The stacks grow by adding a segment
+twice the size of the last and never by copying.
+
+**Work is counted where it is done.** Every loop whose length the pattern or
+the subject decides takes one unit of work before each pass, and a pass does a
+bounded amount: one instruction, or sixteen characters, slots or trail entries.
+There is no construct a step can be long in, and the total is a property of the
+pattern and the text: not of the sizes of the steps, nor of the subject's
+width, nor of the machine. The tests hold it to that exactly. Limits count what
+the current search uses, so whether one is refused does not depend on what the
+run was used for before.
+
+**What it does not have** is a linear bound. `(a+)+$` is exponential in it, as
+in the engines it answers to, and a caller polls between steps or sets
+`max_steps`. The lazy DFA and the bit-state memo read bytes.
+
 ## 4. The dialect model
 
 The scaffold represents a dialect as a set of feature bits. That is
@@ -1044,8 +1088,10 @@ of the design are here.
   validated. `\p{...}` and the Unicode definitions of `\w` still work, over
   U+0000-U+00FF.
 
+A regex compiled with `GRX_OPT_UTF16` is outside both (§3.7).
+
 Which mode a dialect *defaults* to is in its profile; the caller can always
-override. There is no third mode, and in particular no "decode leniently"
+override. There is no other mode, and in particular no "decode leniently"
 mode, because there is no correct answer to what a malformed sequence
 matches.
 
@@ -1219,6 +1265,7 @@ now and will not be later.
 | `core.h` | `GRX_Error` gains `length` and `diag`; `GRX_Diag` enum; `grx_diag_string()`. `GRX_Limits` gains the three fields in §6.2. |
 | `compile.h` | `GRX_Facts` and `grx_regex_facts()`: the analysis results of §3.3, so a caller can ask "is this regular" before deciding to run it. |
 | `exec.h` | `GRX_SearchOptions` (window, flags, engine, limits) and `grx_regex_search_ex()` / `grx_regex_match_ex()`; `grx_regex_search_next()`; `grx_match_steps()`; `grx_match_mark()`; `grx_match_error()` (§6.4); `grx_match_span()` convenience for group 0. |
+| `run.h` *(new)* | `GRX_Run`: matching over UTF-16 and Latin-1, in steps of bounded work (§3.7). |
 | `subst.h` *(new)* | `grx_regex_replace()` with the dialect's template grammar, `grx_regex_split()`. See [dialects.md](dialects.md) §5.11 for the template decisions. |
 | `unicode.h` *(new, small)* | `grx_utf8_validate()`, so a caller can find the offset of a bad sequence after `GRX_ERR_INVALID`. Nothing else from the Unicode module is public. |
 | `pattern.h` | unchanged; `grx_pattern_lint()` reserved for the JSON Schema subset check, a later package. |
@@ -1235,7 +1282,8 @@ file does.
 
 ```
 include/ghoti.io/regex/
-  core.h syntax.h pattern.h compile.h exec.h subst.h unicode.h version.h regex.h
+  core.h syntax.h pattern.h compile.h exec.h run.h subst.h unicode.h version.h
+  regex.h
 
 src/core/        result strings, limits, diagnostics, allocator     [core]
 src/unicode/     utf8.c casefold.c props.c names.c                  [unicode]
@@ -1247,10 +1295,13 @@ src/syntax/      the profile table, one file per family's hooks, and
                  syntax.c frontend.c perl.c posix.c ecmascript.c
                  python.c java.c dotnet.c ruby.c re2.c tcl.c
                  vim.c emacs.c                                      [front ends]
-src/parse/       lexer.c parser.c class_parse.c ast.c dump.c        [core, then front ends]
+src/parse/       lexer.c parser.c class_parse.c ast.c dump.c
+                 source.c (a pattern in any encoding)               [core, then front ends]
 src/ir/          lower.c fold.c simplify.c analyze.c                [core]
-src/compile/     codegen.c program.c dump.c                         [core]
+src/compile/     codegen.c program.c dump.c
+                 units.c (the program for exec_units.c)             [core]
 src/exec/        exec.c pike.c backtrack.c bitstate.c
+                 exec_units.c (UTF-16 and Latin-1, in steps)
                  sparse.c (sets) stack.c (frames)                    [engines]
 src/subst/       template.c replace.c split.c                       [surface]
 src/regex.c      version                                            [core]
@@ -1346,7 +1397,10 @@ blocks the first work packages.
    need a third return value (§1.1).
 2. **Offsets under ECMAScript** are bytes, not UTF-16 units (§2).
    Recommendation: bytes, documented; a conversion helper if a consumer
-   asks.
+   asks. **Decided otherwise when one asked, and built**: a conversion for each
+   match is quadratic over a loop of them, and cannot name a position inside a
+   pair at all. `run.h` counts units throughout (§3.7), and `exec.h` keeps
+   bytes.
 3. **Invalid UTF-8 subjects** are `GRX_ERR_INVALID` (§5.1), not a new
    code. Recommendation: keep the suite vocabulary; the offset is one call
    away.

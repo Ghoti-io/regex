@@ -380,10 +380,12 @@ typedef struct GRX_Limits {
   size_t max_class_ranges;   ///< Cap on ranges in one character class.
   size_t max_lookbehind_length; ///< Cap on the length of a lookbehind body.
   size_t max_recursion_depth; ///< Cap on nested recursion and subroutine calls.
-  size_t max_steps;          ///< Cap on engine steps for one match attempt.
+  size_t max_steps;          ///< Cap on engine steps for one match attempt; for
+                             ///< a GRX_Run, on the work of one search.
   size_t max_backtrack;      ///< Cap on backtracking stack depth.
   size_t max_match_memory;   ///< Cap on live engine scratch payload bytes; 0 is unlimited.
-  size_t max_subject_length; ///< Longest accepted subject, in bytes.
+  size_t max_subject_length; ///< Longest accepted subject, in bytes; for a
+                             ///< GRX_Run, in units.
 } GRX_Limits;
 
 /**

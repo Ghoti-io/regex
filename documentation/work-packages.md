@@ -1072,8 +1072,9 @@ engines there were on the day it was written.
 **WP-42 Translation**: `grx_pattern_translate(pattern, to_syntax)` from the
 AST, with `GRX_ERR_UNSUPPORTED` naming the construct the target lacks. **Not
 built**, and nothing has asked for it. **WP-43 UTF-16 offset helper** if a
-consumer asks. **Not built**; no consumer has asked, which is the condition
-the package was written with.
+consumer asks. **Not built, and superseded** for the consumer that did ask, a
+JavaScript engine: WP-52 counts code units natively, which a helper over byte
+spans could not have done for a match that ends inside a surrogate pair.
 
 **WP-49 Positions inside a character, when the caller asks.** *engines, L.*
 **Not built**; named 2026-10-20. A search may report a match boundary inside
@@ -1097,6 +1098,11 @@ Removing that globally would buy exactness for three dialects on subjects
 holding a character above U+FFFF and make every other consumer wrong in a way
 nothing tests. So this is an option bit, inert until set - `GRX_OPT_WTF8`'s
 shape, and §6.1 records that precedent in its own words.
+
+**ECMAScript no longer needs it.** WP-52 gives that dialect UTF-16 subjects,
+where the positions exist without a rule being bent for them. What remains
+is Java, .NET and PCRE2's `\C`; and for Java and .NET, WP-52's engine is the
+other way to build this, once it has the instructions those dialects lower to.
 
 **Built against ECMAScript, PCRE2 and Java, and judged by them.** Those three
 have oracles, committed vectors and a red row today; .NET has no corpus at
@@ -1134,6 +1140,15 @@ case-insensitive matching by a rule that is not a folding closure; the JDK
 folds no other property and .NET closes every other one under its lowercase
 mapping (dialects.md §5.8). `make check-oracle-caseless-properties` asks both
 about every scalar value.
+
+**WP-52 ECMAScript over UTF-16, in steps.** *engines, L.* **Built
+2026-12-21.** `GRX_OPT_UTF16`, `run.h` and the engine of
+[design.md](design.md) §3.7, for a caller whose strings are UTF-16 and who has
+to be able to stop a match and go on with it. `make check-oracle-units`
+compares it with V8, JavaScriptCore and SpiderMonkey, and
+`tests/conformance/test_units.cpp` runs every ECMAScript vector through it.
+Not part of it, and not built: a linear tier for the regular subset, and a
+compile that can be polled ([ecmascript-audit.md](ecmascript-audit.md) ES-14).
 
 ## 2. What "done" means for a dialect
 

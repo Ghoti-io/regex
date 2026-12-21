@@ -386,6 +386,19 @@ static GRX_Result read_group_name(GRX_Parser * parser, char terminator,
       if (result != GRX_OK) {
         return result;
       }
+      // RegExpIdentifierStart and -Part have a production for the two halves
+      // of a pair that is only there without `u`, where the source is units:
+      // a name is made of characters whichever way the pattern is read.
+      uint32_t trail = 0;
+      size_t width = 0;
+      if (codepoint >= 0xD800u && codepoint <= 0xDBFFu
+          && !unicode_mode(parser)
+          && grx_parse_peek(parser, &trail, &width) == GRX_OK
+          && trail >= 0xDC00u && trail <= 0xDFFFu) {
+        parser->position += width;
+        codepoint = 0x10000u + ((codepoint - 0xD800u) << 10)
+            + (trail - 0xDC00u);
+      }
     }
 
     int ok = codepoint == '$' || codepoint == '_'

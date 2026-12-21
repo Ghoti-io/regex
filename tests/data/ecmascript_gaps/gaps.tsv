@@ -1,17 +1,17 @@
-# Known differences between this library's ECMAScript front end and ECMA-262,
-# 17th edition, one row per case. documentation/ecmascript-audit.md describes
-# each id.
+# Where the UTF-8 entry points differ from ECMA-262, 17th edition, one row per
+# case. documentation/ecmascript-audit.md describes each id.
 #
 # This file is a gate in both directions. tests/unit/test_ecmascript_gaps.cpp
-# fails when a row's answer becomes the required one ("the gap is fixed: move
-# the case to an ordinary test and delete the row") and when it becomes any
-# other answer than the one recorded here. tools/oracle/ecmascript_gap_diff.py
-# asks V8, JavaScriptCore and SpiderMonkey for every row's required answer.
+# compiles each row for UTF-16 text and requires the required answer, then
+# compiles it for UTF-8 and requires the one recorded here: it fails when that
+# becomes the required one, and when it becomes any third.
+# tools/oracle/ecmascript_gap_diff.py asks V8, JavaScriptCore and SpiderMonkey
+# for every row's required answer.
 #
 # Tab-separated: id, mode (match, or all for every match of a global search),
 # option (wtf8 adds GRX_OPT_WTF8), flags, pattern, subject, required (one or
 # more answers separated by " | "), unit of the required offsets (bytes of the
-# WTF-8 subject, or UTF-16 units), today's answer in bytes, engines that do not
+# WTF-8 subject, or UTF-16 units), the UTF-8 answer in bytes, engines that do not
 # give the required answer. <U+XXXX> is one code point; a surrogate is allowed.
 
 # ES-01: without u or v a character is a UTF-16 code unit (22.2.7.2 step 7).

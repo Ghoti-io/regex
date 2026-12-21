@@ -341,7 +341,27 @@ typedef enum {
    * It reaches a reference only. Inside a bracket expression there is no
    * reference for a prefix to be part of, so `[\1]` is U+0001 either way.
    */
-  GRX_OPT_PREFIX_BACKREFERENCE = GRX_BIT(24)
+  GRX_OPT_PREFIX_BACKREFERENCE = GRX_BIT(24),
+
+  /**
+   * @brief The regex is for UTF-16 text, and is run by run.h.
+   *
+   * What a JavaScript engine needs, and what no way of reading UTF-8 can
+   * give it. A character is what ECMA-262 says it is: a 16-bit code unit
+   * without GRX_OPT_UTF, so that `.` matches half of a surrogate pair and a
+   * match may begin or end inside one; and a code point with it, an unpaired
+   * surrogate being one. The pattern is read by the same rule, so that
+   * without GRX_OPT_UTF an astral character written in it is two atoms.
+   *
+   * A regex compiled with this is run by grx_run_step(), over UTF-16 or
+   * Latin-1, and every other search is GRX_ERR_UNSUPPORTED on it; without it
+   * grx_run_create() is. The lengths in GRX_Facts are in code units, and none
+   * of the byte prefilters there is offered.
+   *
+   * GRX_OPT_WTF8 says nothing further beside it. ECMAScript alone has it: any
+   * other dialect is GRX_ERR_UNSUPPORTED.
+   */
+  GRX_OPT_UTF16 = GRX_BIT(25)
 } GRX_Option;
 
 /**

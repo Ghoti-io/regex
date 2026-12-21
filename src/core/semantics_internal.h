@@ -71,6 +71,15 @@ extern "C" {
  * guarantees by refusing GRX_OPT_WTF8 without GRX_OPT_UTF.
  */
 #define GRX_PROGRAM_WTF8 GRX_BIT(12)
+/**
+ * @brief The program is for UTF-16 text, and the code-unit engine runs it.
+ *
+ * GRX_OPT_UTF16 surviving lowering. Every other engine reads UTF-8 and is not
+ * offered it.
+ */
+#define GRX_PROGRAM_UTF16 GRX_BIT(22)
+/** With GRX_PROGRAM_UTF16: a character is a code unit, not a code point. */
+#define GRX_PROGRAM_CODE_UNITS GRX_BIT(23)
 /** Forward lookbehind candidates are composing-cluster starts. */
 #define GRX_PROGRAM_COMPOSING_CLUSTERS GRX_BIT(13)
 /** Register zero holds an LF path awaiting composing-mark skipping. */

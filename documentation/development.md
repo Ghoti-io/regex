@@ -25,7 +25,8 @@ src/parse/                Pattern text to a syntax tree (the AST)
 src/ir/                   The AST lowered to a dialect-free IR
 src/compile/              IR to a program, and the compiled regex
 src/exec/                 The Pike VM, the backtracker, its bit-state form,
-                          the lazy DFA and the one-pass capture table
+                          the lazy DFA, the one-pass capture table, and the
+                          code-unit engine behind run.h
 src/subst/                Replacement templates and splitting
 src/charclass/            Character-class sets and the canonical class table
 src/unicode/              Property lookup, and the adapters onto ghoti.io-unicode
@@ -46,7 +47,7 @@ tests/data/vectors_selftest/  Fixtures the runner is pointed at to prove it
                           can fail a record at all
 tests/data/redos/         Patterns that must stay bounded; see testing.md
 tests/data/probe/         What each reference implementation answered
-tests/data/ecmascript_gaps/  Expected failures from the ECMAScript audit
+tests/data/ecmascript_gaps/  Where UTF-8 and UTF-16 subjects answer differently
 tools/check_*             The structural gates, one file per check; the
                           Makefile's check-* targets run these
 tools/coverage.sh         The gcov summary behind `make coverage`, which

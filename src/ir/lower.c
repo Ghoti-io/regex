@@ -5405,6 +5405,12 @@ GRX_Result grx_lower_pattern(const GRX_Pattern * pattern,
   if (low.options & GRX_OPT_WTF8) {
     low.ir->flags |= GRX_PROGRAM_WTF8;
   }
+  if (low.options & GRX_OPT_UTF16) {
+    low.ir->flags |= GRX_PROGRAM_UTF16;
+    if (!(low.options & GRX_OPT_UTF)) {
+      low.ir->flags |= GRX_PROGRAM_CODE_UNITS;
+    }
+  }
   if (low.profile.empty_subject_is_a_boundary) {
     low.ir->flags |= GRX_PROGRAM_EMPTY_IS_BOUNDARY;
   }

@@ -50,6 +50,7 @@ is how the tests check it rather than assert it.
 ## Before you call it
 
 - Options that dialects spell differently (`/i`, `re.I`, `(?i)`) are one set of `GRX_Option` bits. They are accepted even for a dialect whose own syntax cannot write them, because the caller is not limited to the pattern text.
+- Subjects are UTF-8 or bytes, and offsets are bytes. For ECMAScript there is also `run.h`: a regex compiled with `GRX_OPT_UTF16` matches UTF-16 and Latin-1 text by the rules of a JavaScript engine, with offsets in code units, and can be run a bounded amount of work at a time.
 - A `GRX_Regex` is immutable and holds no match state, so one may be used from several threads. The mutable part is `GRX_Match`.
 - "No match" is an `int *` out parameter. The return value is reserved for things that went wrong. `0` is success. `GRX_ERR_SYNTAX` arrives with a byte offset into the pattern and a message, in a caller-supplied `GRX_Error`.
 - `GRX_Limits` caps every unbounded quantity, and most fields have a non-zero default. `(a+)+$` against a long run of `a` is the case they exist for: `max_steps` and `max_backtrack` turn it into `GRX_ERR_LIMIT`. `0` means no limit. `grx_limits_unlimited()` is the all-zero structure.

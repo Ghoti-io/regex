@@ -257,6 +257,11 @@ static GRX_Result exec(const GRX_Regex * regex, const char * subject,
     return GRX_ERR_INVALID;
   }
   *out_matched = 0;
+  if (regex->units) {
+    // Compiled for UTF-16 text, which this is not: see run.h.
+    return grx_error_set(match ? &match->error : NULL, GRX_ERR_UNSUPPORTED,
+        GRX_DIAG_OPTION_NOT_SUPPORTED, GRX_NPOS, 0);
+  }
 
   const GRX_Limits * limits = options->limits;
   GRX_Limits limit_defaults;

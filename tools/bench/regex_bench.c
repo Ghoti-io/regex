@@ -30,6 +30,9 @@
  * thread. The number to read here is the ratio between this library's own
  * two rows, and the order of magnitude against the other two.
  *
+ * `ecmascript-latin1` and `ecmascript-utf16` in place of a dialect's name time
+ * run.h, over the same patterns and subjects in that encoding.
+ *
  * Usage, through the Makefile so that all three get built:
  *
  *     make bench
@@ -99,12 +102,25 @@ int main(int argc, char ** argv) {
 
 #if defined(BENCH_OURS)
   const char * name = argc > 3 ? argv[3] : "posix-ere";
-  GRX_Syntax syntax;
-  if (grx_syntax_from_name(name, &syntax) != GRX_OK) {
+  GRX_Syntax syntax = GRX_SYNTAX_ECMASCRIPT;
+  int wide = strcmp(name, "ecmascript-utf16") == 0;
+  int units = wide || strcmp(name, "ecmascript-latin1") == 0;
+  if (!units && grx_syntax_from_name(name, &syntax) != GRX_OK) {
     return 2;
   }
   GRX_Regex * compiled[NP];
   GRX_Match * slots[NP];
+  GRX_Run * runs[NP] = {NULL};
+  uint16_t text[NS][64];
+  GRX_TextView views[NS];
+  for (size_t j = 0; j < NS; j++) {
+    size_t length = strlen(subjects[j]);
+    for (size_t k = 0; k < length; k++) {
+      text[j][k] = (unsigned char)subjects[j][k];
+    }
+    views[j] = wide ? (GRX_TextView) {text[j], length, GRX_TEXT_UTF16}
+                    : (GRX_TextView) {subjects[j], length, GRX_TEXT_LATIN1};
+  }
 #else
 #if defined(BENCH_MUSL)
   const char * name = "musl";
@@ -121,8 +137,13 @@ int main(int argc, char ** argv) {
   for (int i = 0; i < NP; i++) {
     usable[i] = 1;
 #if defined(BENCH_OURS)
-    if (grx_regex_compile(patterns[i], syntax, 0, &compiled[i]) != GRX_OK) {
+    if (grx_regex_compile(patterns[i], syntax, units ? GRX_OPT_UTF16 : 0,
+            &compiled[i])
+        != GRX_OK) {
       usable[i] = 0;
+    }
+    else if (units) {
+      grx_run_create(compiled[i], NULL, NULL, &runs[i]);
     }
     else {
       grx_match_create(compiled[i], NULL, &slots[i]);
@@ -158,6 +179,12 @@ int main(int argc, char ** argv) {
         for (size_t j = 0; j < NS; j++) {
 #if defined(BENCH_OURS)
           int matched = 0;
+          if (units) {
+            GRX_RunStatus status;
+            grx_run_start(runs[i], 0, GRX_RUN_NONE);
+            grx_run_step(runs[i], &views[j], GRX_RUN_UNBOUNDED, &status);
+            continue;
+          }
           grx_regex_search(compiled[i], subjects[j], strlen(subjects[j]), 0,
               GRX_ENGINE_AUTO, NULL, slots[i], &matched);
 #elif defined(BENCH_MUSL)
@@ -173,7 +200,7 @@ int main(int argc, char ** argv) {
       best = dt;
     }
   }
-  printf("%-9s %-12s %6.3f us per search  (%d of %d patterns)\n",
+  printf("%-9s %-17s %6.3f us per search  (%d of %d patterns)\n",
       which, name, best * 1e6 / (reps * (double)(used * NS)), used, NP);
   return 0;
 }

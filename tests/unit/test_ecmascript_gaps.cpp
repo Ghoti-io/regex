@@ -1,14 +1,14 @@
 /**
  * @file
  *
- * The known differences between the ECMAScript front end and ECMA-262, 17th
- * edition, as tests that fail when one of them changes.
+ * The known differences between ECMA-262, 17th edition, and the entry points
+ * whose subjects are UTF-8, as tests that fail when one of them changes; and
+ * the same cases through run.h, which has none of them.
  *
- * documentation/ecmascript-audit.md describes each id. These are expected
- * failures and not skips: every case is run, and the test fails both when the
- * library starts giving the required answer and when it gives any third one.
- * A fix therefore cannot land without the case becoming an ordinary test and
- * the row leaving the audit.
+ * documentation/ecmascript-audit.md describes each id. The differences are
+ * expected failures and not skips: every case is run, and the test fails both
+ * when the library starts giving the required answer and when it gives any
+ * third one.
  *
  * Cases that are a pattern and a subject are rows of
  * tests/data/ecmascript_gaps/gaps.tsv. The ones here need the API itself: a
@@ -166,6 +166,91 @@ std::string answer(const std::string & mode, const std::string & option,
   return out.empty() ? "nomatch" : out;
 }
 
+/** WTF-8 to UTF-16, and for each byte offset the unit it is at. */
+std::u16string to_units(
+    const std::string & text, std::vector<std::string> * out_unit_of) {
+  std::u16string out;
+  out_unit_of->assign(text.size() + 1, "inside");
+  for (size_t i = 0; i < text.size();) {
+    unsigned char c = static_cast<unsigned char>(text[i]);
+    size_t width = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    char32_t value = width == 1 ? c : c & (0xFFu >> (width + 1));
+    for (size_t k = 1; k < width; k++) {
+      value = (value << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+    }
+    (*out_unit_of)[i] = std::to_string(out.size());
+    if (value >= 0x10000) {
+      out += static_cast<char16_t>(0xD800 + ((value - 0x10000) >> 10));
+      out += static_cast<char16_t>(0xDC00 + ((value - 0x10000) & 0x3FF));
+    }
+    else {
+      out += static_cast<char16_t>(value);
+    }
+    i += width;
+  }
+  (*out_unit_of)[text.size()] = std::to_string(out.size());
+  return out;
+}
+
+/** An answer in bytes, in units. */
+std::string in_units(
+    const std::string & answer, const std::vector<std::string> & unit_of) {
+  std::string out;
+  for (size_t at = 0; at < answer.size();) {
+    size_t end = at;
+    while (end < answer.size()
+        && std::isdigit(static_cast<unsigned char>(answer[end]))) {
+      end++;
+    }
+    out += end > at ? unit_of.at(std::stoul(answer.substr(at, end - at)))
+                    : std::string(1, answer[at]);
+    at = end > at ? end : at + 1;
+  }
+  return out;
+}
+
+/** What run.h answers, in the notation gaps.tsv uses and in units. */
+std::string run_answer(const std::string & mode, const std::string & flags,
+    const std::string & pattern, const std::u16string & subject) {
+  uint32_t options = 0;
+  GRX_Regex * regex = nullptr;
+  GRX_Run * run = nullptr;
+  GRX_TextView source = {pattern.data(), pattern.size(), GRX_TEXT_UTF8};
+  GRX_TextView text = {subject.data(), subject.size(), GRX_TEXT_UTF16};
+  EXPECT_EQ(grx_options_parse(GRX_SYNTAX_ECMASCRIPT,
+                flags == "-" ? "" : flags.c_str(), &options, nullptr),
+      GRX_OK);
+  GRX_Result result = grx_regex_compile_text(&source, GRX_SYNTAX_ECMASCRIPT,
+      options | GRX_OPT_UTF16, nullptr, nullptr, nullptr, nullptr, &regex);
+  if (result != GRX_OK) {
+    return "compile:" + refusal(result);
+  }
+  EXPECT_EQ(grx_run_create(regex, nullptr, nullptr, &run), GRX_OK);
+  std::string out;
+  for (size_t at = 0; at <= subject.size();) {
+    GRX_RunStatus status = GRX_RUN_MORE;
+    EXPECT_EQ(grx_run_start(run, at, GRX_RUN_NONE), GRX_OK);
+    EXPECT_EQ(
+        grx_run_step(run, &text, GRX_RUN_UNBOUNDED, &status), GRX_OK);
+    if (status != GRX_RUN_MATCHED) {
+      break;
+    }
+    out += out.empty() ? "" : ";";
+    out += spans(grx_run_match(run));
+    if (mode != "all") {
+      break;
+    }
+    GRX_Capture whole;
+    EXPECT_EQ(grx_match_span(grx_run_match(run), &whole), GRX_OK);
+    at = whole.end > whole.start
+        ? whole.end
+        : grx_regex_next_index(regex, &text, whole.end);
+  }
+  grx_run_destroy(run);
+  grx_regex_free(regex);
+  return out.empty() ? "nomatch" : out;
+}
+
 struct Row {
   std::string id, mode, option, flags, pattern, subject, required, unit, today;
 };
@@ -224,6 +309,23 @@ std::set<std::string> declared(const std::string & header) {
 }
 
 } // namespace
+
+TEST(EcmascriptGaps, OverUtf16EveryRowGetsTheRequiredAnswer) {
+  std::vector<Row> rows = gap_rows();
+  ASSERT_FALSE(rows.empty());
+  for (const Row & row : rows) {
+    SCOPED_TRACE(row.id + " /" + row.pattern + "/" + row.flags + " on \""
+        + row.subject + "\"");
+    std::vector<std::string> unit_of;
+    std::u16string subject = to_units(decode(row.subject), &unit_of);
+    std::string required = row.unit == "units"
+        ? row.required
+        : in_units(row.required, unit_of);
+    EXPECT_EQ(
+        run_answer(row.mode, row.flags, decode(row.pattern), subject),
+        required);
+  }
+}
 
 TEST(EcmascriptGaps, EveryRowStillAnswersAsRecorded) {
   std::vector<Row> rows = gap_rows();
@@ -320,9 +422,10 @@ TEST(EcmascriptGaps, ARunningMatchCannotBeInterrupted) {
   EXPECT_EQ(calls, 0) << "ES-13 is fixed: the caller's hook ran";
 }
 
-// ES-14, and the gaps that will be closed by a new entry point
-// rather than by a changed answer (ES-06, ES-07, ES-11, ES-12, ES-13): no
-// case above can see an API arrive, so these pin the API as it stands.
+// ES-14, and the differences a new member or function of exec.h would close
+// rather than a changed answer (ES-11, ES-12, ES-13): no case above can see an
+// API arrive, so these pin the API as it stands. run.h is where a match is
+// counted, continued and interrupted, and tests/unit/test_run.cpp tests it.
 TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
   const std::set<std::string> exec = {"grx_match_count", "grx_match_create",
       "grx_match_destroy", "grx_match_dump", "grx_match_engine",
@@ -332,8 +435,8 @@ TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
       "grx_regex_search_ex", "grx_regex_search_next",
       "grx_search_options_default"};
   EXPECT_EQ(declared("exec.h"), exec)
-      << "exec.h changed: if the new function takes UTF-16, continues a match "
-         "or interrupts one, move ES-06, ES-07 and ES-11 to ES-13 onto it";
+      << "exec.h changed: if the new function continues a match or interrupts "
+         "one, see ES-11 to ES-13";
 
   const std::set<std::string> compile = {"grx_facts_init",
       "grx_regex_capture_count", "grx_regex_capture_index",
@@ -345,14 +448,6 @@ TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
   EXPECT_EQ(declared("compile.h"), compile)
       << "compile.h changed: see whether ES-14 (a compile that can be polled) "
          "is now closed";
-
-  // ES-06: no entry point takes 16-bit code units.
-  for (const char * header : {"exec.h", "compile.h", "subst.h", "pattern.h"}) {
-    std::string text = read_file(
-        std::string(GRX_REPO_ROOT) + "/include/ghoti.io/regex/" + header);
-    EXPECT_EQ(text.find("uint16_t"), std::string::npos) << header;
-    EXPECT_EQ(text.find("char16_t"), std::string::npos) << header;
-  }
 
   // A new member is the other way a hook or a budget could arrive.
   EXPECT_EQ(sizeof(GRX_SearchOptions), 2 * sizeof(size_t)

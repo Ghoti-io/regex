@@ -298,8 +298,14 @@ static size_t scale_length(size_t length, uint32_t count) {
   return length * count;
 }
 
-/** The UTF-8 length of one code point, in bytes. */
-static size_t encoded_width(uint32_t codepoint) {
+/**
+ * The length of one code point in the subject's encoding: bytes of UTF-8, or
+ * units of UTF-16 for a program that runs over those.
+ */
+static size_t encoded_width(const GRX_IR * ir, uint32_t codepoint) {
+  if (ir->flags & GRX_PROGRAM_UTF16) {
+    return codepoint < 0x10000u ? 1 : 2;
+  }
   if (codepoint < 0x80u) {
     return 1;
   }
@@ -324,10 +330,12 @@ static size_t encoded_width(uint32_t codepoint) {
 static void codepoint_widths(const GRX_IR * ir, const GRX_IRNode * node,
     size_t * out_low, size_t * out_high) {
   *out_low = 1;
-  *out_high = 4;
+  *out_high = ir->flags & GRX_PROGRAM_CODE_UNITS ? 1
+      : ir->flags & GRX_PROGRAM_UTF16            ? 2
+                                                 : 4;
 
   if (node->kind == GRX_IR_CHAR) {
-    *out_low = encoded_width(node->a);
+    *out_low = encoded_width(ir, node->a);
     *out_high = *out_low;
     return;
   }
@@ -344,8 +352,15 @@ static void codepoint_widths(const GRX_IR * ir, const GRX_IRNode * node,
 
   // The ranges are sorted, so the first range's low is the smallest code
   // point and the last range's high is the largest.
-  *out_low = encoded_width(ranges[0].low);
-  *out_high = encoded_width(ranges[count - 1].high);
+  // In a program of code units the characters past them are in the class and
+  // never in the subject.
+  if (ir->flags & GRX_PROGRAM_CODE_UNITS) {
+    *out_low = 1;
+    *out_high = 1;
+    return;
+  }
+  *out_low = encoded_width(ir, ranges[0].low);
+  *out_high = encoded_width(ir, ranges[count - 1].high);
 }
 
 static Span walk(Analysis * analysis, uint32_t node_index);
@@ -1042,8 +1057,8 @@ static WalkAction walk_step(
             const GRX_CharRange * ranges = grx_class_table_get(
                 &analysis->ir->classes, edge.class_index, &count);
             if (ranges && count) {
-              narrow = encoded_width(ranges[0].low);
-              wide = encoded_width(ranges[count - 1].high);
+              narrow = encoded_width(analysis->ir, ranges[0].low);
+              wide = encoded_width(analysis->ir, ranges[count - 1].high);
             }
           }
           size_t reached = shortest[edge.to % window] + narrow;

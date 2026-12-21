@@ -716,6 +716,13 @@ struct GRX_Regex {
    * construct the automaton does not model, which the program runs as before.
    */
   struct GRX_VimNfa * vimnfa;
+  /**
+   * The program as the code-unit engine runs it, or NULL.
+   *
+   * Set exactly when the pattern was compiled with GRX_OPT_UTF16, which is
+   * also exactly when no other engine may run it.
+   */
+  struct GRX_UnitProgram * units;
 };
 
 /**

@@ -916,7 +916,7 @@ $(APP_DIR)/tools/%$(EXE_EXTENSION): tools/jsonschema/%.c \
 .PHONY: check-oracle-soak
 .PHONY: check-oracle-dotnet check-oracle-dotnet-driver check-oracle-dotnet-probe check-dotnet-syntax-diff check-dotnet-match-diff check-dotnet-replace-diff check-dotnet-split-diff check-dotnet-flags-diff check-dotnet-search-diff check-dotnet-coverage check-dotnet-names-diff check-dotnet-wtf8-diff
 .PHONY: check-oracle-java check-java-jdk-corpus check-java-syntax-diff check-java-match-diff check-java-search-diff check-java-replace-diff check-java-split-diff check-oracle-java-properties
-.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
+.PHONY: check-oracle-exclusions clean cloc docs docs-pdf examples tools coverage check-layout-page check-work-packages check-citations check-symbols check-layering check-aliasing check-diagnostics check-unicode-tables check-unicode-agreement check-dump-names check-readme-example check-tables check-status-line check-corpus-seeds check-makefile-hash check-generated-header-deps check-oracle-env check-oracle-ecmascript-gaps check-oracle-units check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-soak check-engine-equivalence check-oracle-perl check-oracle-vim check-oracle-linear check-oracle-perl-syntax check-oracle-script-runs check-doc-claims check-wide-classes check-oracle-newlines check-oracle-replace check-oracle-split check-oracle-window check-oracle-iterate check-sanitizer-build \
 	check-programs \
 	check-oracle-properties check-oracle-numeric-properties \
 	check-oracle-folds check-oracle-backref-folds check-oracle-literal-folds check-oracle-caseless-properties \
@@ -996,6 +996,9 @@ bench: $(BENCH_BINS) $(BENCH_MUSL_BIN)
 	@for load in a p n; do \
 		$(BENCH_DIR)/ours 400 $$load posix-ere; \
 		$(BENCH_DIR)/ours 400 $$load gnu-ere; \
+		$(BENCH_DIR)/ours 400 $$load ecmascript; \
+		$(BENCH_DIR)/ours 400 $$load ecmascript-latin1; \
+		$(BENCH_DIR)/ours 400 $$load ecmascript-utf16; \
 		$(BENCH_DIR)/glibc 400 $$load; \
 		if [ -x $(BENCH_DIR)/musl ]; then \
 			$(BENCH_DIR)/musl 400 $$load; \
@@ -1154,7 +1157,7 @@ oracle-clean:
 	printf "same bytes. Rebuild what this removed with \"make oracle-images\".\n"
 
 check-oracles: ## Run every differential check against the reference implementation
-check-oracles: check-oracle-ecmascript-gaps check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-properties \
+check-oracles: check-oracle-ecmascript-gaps check-oracle-units check-oracle-syntax check-oracle-vset check-oracle-match check-oracle-properties \
 	check-oracle-numeric-properties check-oracle-string-properties \
 	check-oracle-folds check-oracle-backref-folds check-oracle-literal-folds check-oracle-caseless-properties \
 	check-vim-widths check-vim-classes check-vim-sets \
@@ -1189,17 +1192,18 @@ check-oracle-soak: ## Run the generating differentials over many seeds
 #
 #   make check-oracle-soak SOAK_SEEDS=50
 #
-# The twelve generating differentials, which are the ones a seed means
+# The thirteen generating differentials, which are the ones a seed means
 # anything to. `submatch_diff`, `newline_diff`, `callout_diff`, `sed_diff`
 # and `perl_syntax_diff` put a fixed list of cases and answer the same
 # question every time, so a seed would be a flag they ignore.
 #
-# Two of the twelve are run in a second loop because they take no
-# `--patterns`: `syntax_diff` generates its own count and `script_run_diff`
-# generates subjects rather than patterns. That is the whole reason they
-# were missing from this list, which is the same hole one level down - the
-# list was written from what the first loop could spell, and a tool left
-# out of a soak is a tool that only ever answers seed 1. `syntax_diff` is
+# Three of them are run in a second loop because they take no `--patterns`:
+# `syntax_diff` generates its own count, `units_diff` counts rows, and
+# `script_run_diff` generates subjects rather than patterns. That is the whole
+# reason the first and last were missing from this list, which is the same
+# hole one level down - the list was written from what the first loop could
+# spell, and a tool left out of a soak is a tool that only ever answers
+# seed 1. `syntax_diff` is
 # ten seconds a seed and `script_run_diff` is a third of one.
 SOAK_SEEDS ?= 20
 SOAK_FROM ?= 1
@@ -1230,7 +1234,7 @@ check-oracle-soak: $(TOOLS)
 				status=1; \
 			fi; \
 		done; \
-		for tool in syntax_diff script_run_diff; do \
+		for tool in syntax_diff script_run_diff units_diff; do \
 			if ! python3 tools/oracle/$$tool.py --seed $$seed \
 					> $$out 2>&1; then \
 				printf "\033[0;31m### %s disagreed at seed %d ###\033[0m\n" \
@@ -1253,6 +1257,16 @@ check-oracle-ecmascript-gaps: ## Ask V8, JavaScriptCore and SpiderMonkey for eve
 # library.
 check-oracle-ecmascript-gaps:
 	$(call run-oracle,node$(comma)jsc$(comma)spidermonkey,python3 tools/oracle/ecmascript_gap_diff.py)
+
+# Rows and not patterns: each has a pattern of its own, and three engines answer
+# sixty thousand of them in a few seconds.
+UNITS_ROWS ?= 60000
+check-oracle-units: ## Compare run.h with V8, JavaScriptCore and SpiderMonkey in code units
+check-oracle-units: $(APP_DIR)/tools/grx_units$(EXE_EXTENSION)
+	@$(REQUIRE_PYTHON3)
+	$(call run-oracle,node$(comma)jsc$(comma)spidermonkey,python3 tools/oracle/units_diff.py \
+		--seed $(ORACLE_SEED) --rows $(UNITS_ROWS) \
+		--driver $(APP_DIR)/tools/grx_units$(EXE_EXTENSION))
 
 check-oracle-properties: ## Compare every Unicode property table against the reference
 check-oracle-properties: $(TOOLS)

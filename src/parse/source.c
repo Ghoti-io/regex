@@ -50,7 +50,8 @@
 
 /** The caller's text, rewritten for the parser. */
 typedef struct Rewritten {
-  char * text;    ///< UTF-8, or WTF-8 where the source has lone surrogates.
+  char * text;    ///< UTF-8, except that a surrogate the source has, or that
+                  ///< a character was split into, is written as a character.
   size_t length;  ///< Its bytes.
   /**
    * For each byte, and for the end, the source unit it came from. NULL where
@@ -74,9 +75,30 @@ static uint32_t unit_at(const GRX_TextView * source, size_t index) {
       : ((const uint8_t *)source->data)[index];
 }
 
-/** Read one character of the source, joining a surrogate pair. */
+/**
+ * Read one character of the source, joining a surrogate pair.
+ *
+ * `out_units` receives 0 for text that is not well formed, which only UTF-8
+ * can be: a pair in it spelled as two characters is as malformed as a stray
+ * byte, because the character has a spelling of its own.
+ */
 static uint32_t character_at(
     const GRX_TextView * source, size_t index, size_t * out_units) {
+  if (source->encoding == GRX_TEXT_UTF8) {
+    const char * text = source->data;
+    uint32_t character = 0;
+    *out_units = grx_unicode_utf8_decode(
+        text + index, source->length - index, 1, &character);
+    uint32_t next = 0;
+    if (*out_units && is_lead(character)
+        && grx_unicode_utf8_decode(text + index + *out_units,
+            source->length - index - *out_units, 1, &next)
+        && is_trail(next)) {
+      *out_units = 0;
+    }
+    return character;
+  }
+
   uint32_t unit = unit_at(source, index);
   *out_units = 1;
   if (is_lead(unit) && index + 1 < source->length) {
@@ -90,13 +112,31 @@ static uint32_t character_at(
 }
 
 /**
+ * One character as the parser is to read it.
+ *
+ * With `split`, a character past U+FFFF is written as the two code units it is
+ * made of, each as a character of its own. That is not UTF-8, and it is what
+ * makes every rule of the grammar - a quantifier, a class member, a range's
+ * end - see code units without knowing that it does.
+ */
+static size_t encode(uint32_t character, int split, char * out) {
+  if (split && character >= 0x10000u) {
+    uint32_t rest = character - 0x10000u;
+    size_t width = grx_unicode_utf8_encode(0xD800u + (rest >> 10), out, 1);
+    return width
+        + grx_unicode_utf8_encode(0xDC00u + (rest & 0x3FFu), out + width, 1);
+  }
+  return grx_unicode_utf8_encode(character, out, 1);
+}
+
+/**
  * Rewrite the source as UTF-8, and record where each byte came from.
  *
  * Two passes over one loop: the first counts, the second writes, and both
  * take their widths from the same encoder, so they cannot disagree.
  */
-static GRX_Result rewrite(const GRX_TextView * source,
-    const GRX_Allocator * allocator, Rewritten * out) {
+static GRX_Result rewrite(const GRX_TextView * source, int split,
+    const GRX_Allocator * allocator, GRX_Error * out_error, Rewritten * out) {
   *out = (Rewritten) {NULL, 0, NULL};
 
   size_t bytes = 0;
@@ -104,22 +144,26 @@ static GRX_Result rewrite(const GRX_TextView * source,
     size_t at = 0;
     size_t units = 0;
     for (size_t i = 0; i < source->length; i += units) {
-      char encoded[4];
-      size_t width = grx_unicode_utf8_encode(
-          character_at(source, i, &units), encoded, 1);
-      if (!width) {
-        return GRX_ERR_INTERNAL;
+      uint32_t character = character_at(source, i, &units);
+      if (!units) {
+        return grx_error_set(out_error, GRX_ERR_SYNTAX,
+            GRX_DIAG_INVALID_UTF8_IN_PATTERN, i, 1);
       }
+      char encoded[6];
+      size_t width = encode(character, split, encoded);
       if (writing) {
         for (size_t k = 0; k < width; k++) {
           out->text[at + k] = encoded[k];
           if (out->origin) {
-            out->origin[at + k] = i;
+            // The second half of a pair written apart is the second unit of
+            // one read as two, and the same character otherwise.
+            out->origin[at + k] = k >= 3 && split && units == 2 ? i + 1 : i;
           }
         }
       }
       if (at > SIZE_MAX - width) {
-        return GRX_ERR_OOM;
+        return grx_error_set(
+            out_error, GRX_ERR_OOM, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
       }
       at += width;
     }
@@ -131,22 +175,25 @@ static GRX_Result rewrite(const GRX_TextView * source,
     }
 
     bytes = at;
-    // Every byte of ASCII text is its own unit, and no other text comes out
-    // exactly as many bytes long as it went in units.
+    // Text that comes out as long as it went in is text nothing was done to:
+    // ASCII, or UTF-8 with nothing to write apart. Anything else grows.
     int same = bytes == source->length;
     if (!same && bytes >= SIZE_MAX / sizeof(size_t)) {
-      return GRX_ERR_OOM;
+      return grx_error_set(
+          out_error, GRX_ERR_OOM, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
     }
     out->length = bytes;
     out->text = gcu_allocator_malloc(allocator, bytes ? bytes : 1);
     if (!out->text) {
-      return GRX_ERR_OOM;
+      return grx_error_set(
+          out_error, GRX_ERR_OOM, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
     }
     if (!same) {
       out->origin
           = gcu_allocator_malloc(allocator, (bytes + 1) * sizeof(size_t));
       if (!out->origin) {
-        return GRX_ERR_OOM;
+        return grx_error_set(
+            out_error, GRX_ERR_OOM, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
       }
     }
   }
@@ -205,16 +252,19 @@ static void restore_pattern(
 }
 
 /** Whether the dialect has what the caller asked it to be. */
-static GRX_Result check_dialect(GRX_Syntax syntax,
+static GRX_Result check_dialect(GRX_Syntax syntax, uint32_t options,
     const GRX_DialectOptions * dialect, GRX_Error * out_error) {
-  if (!dialect) {
-    return GRX_OK;
-  }
-
   GRX_Profile profile;
   GRX_Result result = grx_syntax_profile(syntax, &profile);
   if (result != GRX_OK) {
     return result;
+  }
+  if ((options & GRX_OPT_UTF16) && !profile.runs_over_utf16) {
+    return grx_error_set(out_error, GRX_ERR_UNSUPPORTED,
+        GRX_DIAG_OPTION_NOT_SUPPORTED, GRX_NPOS, 0);
+  }
+  if (!dialect) {
+    return GRX_OK;
   }
   if (dialect->edition
       && (!profile.edition_last || dialect->edition < profile.edition_first
@@ -240,11 +290,12 @@ GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
   }
   *out_pattern = NULL;
 
-  GRX_Result result = check_dialect(syntax, dialect, out_error);
+  GRX_Result result = check_dialect(syntax, options, dialect, out_error);
   if (result != GRX_OK) {
     return result;
   }
-  if (source->encoding == GRX_TEXT_UTF8) {
+  int utf16 = (options & GRX_OPT_UTF16) != 0;
+  if (source->encoding == GRX_TEXT_UTF8 && !utf16) {
     return grx_parse_pattern(source->data, source->length, syntax, options,
         limits, allocator, out_error, out_pattern);
   }
@@ -260,11 +311,9 @@ GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
   inner.max_pattern_length = 0;
 
   Rewritten rewritten;
-  result = rewrite(source, allocator, &rewritten);
-  if (result != GRX_OK) {
-    grx_error_set(out_error, result, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
-  }
-  else {
+  result = rewrite(source, utf16 && !(options & GRX_OPT_UTF), allocator,
+      out_error, &rewritten);
+  if (result == GRX_OK) {
     GRX_Error error;
     grx_error_clear(&error);
     result = grx_parse_pattern(rewritten.text, rewritten.length, syntax,
