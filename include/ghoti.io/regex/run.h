@@ -58,9 +58,13 @@
  *
  * **Work** is counted by what the pattern and the subject make the search do:
  * one for an instruction, one for each sixteen characters a loop or a scan
- * passes over, and one for each sixteen entries put back or compared. It is
- * the same number on every machine, for both encodings of the same text, and
- * whatever sizes of step it was done in.
+ * passes over, and one for each sixteen entries put back or compared. The scans
+ * are the engine's own and not the pattern's: for a position a match can begin
+ * at, and, in a search that has gone on for a while and is not sticky, ahead
+ * for a character that every match must contain. So a search can cost less than
+ * the pattern read literally would, and what one costs may change with the
+ * version of the library. It is the same number on every machine, for both
+ * encodings of the same text, and whatever sizes of step it was done in.
  */
 
 #ifndef GHOTI_IO_GRX_RUN_H

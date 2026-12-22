@@ -736,6 +736,14 @@ void grx_program_init(GRX_Program * program, const GRX_Allocator * allocator,
     const GRX_Limits * limits);
 
 /**
+ * @brief Say what to charge for what is added to a program.
+ *
+ * @param program The program. Not NULL.
+ * @param work The count, or NULL to charge nothing.
+ */
+void grx_program_charge(GRX_Program * program, GRX_Work * work);
+
+/**
  * @brief Append one instruction.
  *
  * @param program The program. NULL is GRX_ERR_INVALID.

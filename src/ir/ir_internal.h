@@ -410,6 +410,7 @@ typedef struct GRX_IRNode {
  */
 typedef struct GRX_IR {
   const GRX_Allocator * allocator; ///< The allocator everything came from.
+  GRX_Work * work;                 ///< The compile's count, or NULL.
   uint32_t root;                   ///< Root node, or GRX_INDEX_NONE.
   uint32_t candidate_literal;      ///< Byte-run filter offset in names.
   size_t candidate_literal_length; ///< Zero when no lexical filter applies.
@@ -490,6 +491,14 @@ typedef struct GRX_IR {
  */
 GRX_Result grx_ir_create(const GRX_Allocator * allocator,
     const GRX_Limits * limits, GRX_IR ** out_ir);
+
+/**
+ * @brief Say what to charge for what is added to an IR.
+ *
+ * @param ir The IR. Not NULL.
+ * @param work The count, or NULL to charge nothing.
+ */
+void grx_ir_charge(GRX_IR * ir, GRX_Work * work);
 
 /**
  * @brief Append a node of a kind, with no children and an empty payload.

@@ -49,6 +49,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "lower_internal.h"
 
 /** What walking one subtree discovered. */
@@ -484,6 +485,9 @@ static int group_index_ready(Analysis * analysis) {
 
   uint32_t highest = 0;
   for (size_t i = 0; i < analysis->ir->nodes.count; i++) {
+    if (grx_work(analysis->ir->work, 1) != GRX_OK) {
+      return 0;
+    }
     const GRX_IRNode * node = grx_ir_node(analysis->ir, (uint32_t)i);
     if (node && node->kind == GRX_IR_CAPTURE && node->a > highest) {
       highest = node->a;
@@ -500,6 +504,9 @@ static int group_index_ready(Analysis * analysis) {
     return 0;
   }
   for (size_t i = 0; i < wanted; i++) {
+    if (grx_work(analysis->ir->work, 1) != GRX_OK) {
+      return 0;
+    }
     GroupSite blank = {GRX_INDEX_NONE, 0, 0};
     if (grx_arena_append(&analysis->groups, &blank, NULL) != GRX_OK) {
       return 0;
@@ -507,6 +514,9 @@ static int group_index_ready(Analysis * analysis) {
   }
 
   for (size_t i = 0; i < analysis->ir->nodes.count; i++) {
+    if (grx_work(analysis->ir->work, 1) != GRX_OK) {
+      return 0;
+    }
     const GRX_IRNode * node = grx_ir_node(analysis->ir, (uint32_t)i);
     if (!node || node->kind != GRX_IR_CAPTURE || node->a > highest) {
       continue;
@@ -544,6 +554,7 @@ static Span group_span(Analysis * analysis, uint32_t group) {
     return unknown;
   }
   for (size_t i = 0; i < analysis->resolving_count; i++) {
+    grx_work(analysis->ir->work, 1);
     if (analysis->resolving[i] == group) {
       // Whose resolution this depends on: the entry at `i`. A walk started at
       // or below `i` would hit this again; one started above it would not.
@@ -585,6 +596,7 @@ static Span group_span(Analysis * analysis, uint32_t group) {
       // No index: either it could not be built, or this number is past the
       // highest one written, which the search below reports as "not found".
       for (size_t i = 0; i < analysis->ir->nodes.count; i++) {
+        grx_work(analysis->ir->work, 1);
         const GRX_IRNode * node = grx_ir_node(analysis->ir, (uint32_t)i);
         if (node && node->kind == GRX_IR_CAPTURE && node->a == group) {
           if (!found) {
@@ -1038,10 +1050,12 @@ static WalkAction walk_step(
       // backwards visits the positions in the order this needs them.
       size_t cursor = grx_ir_fold_run_count(analysis->ir, node->a);
       for (size_t step = n; step > 0; step--) {
+        grx_work(analysis->ir->work, 1);
         size_t at = step - 1;
         size_t low = GRX_NPOS;
         size_t high = 0;
         while (cursor > 0) {
+          grx_work(analysis->ir->work, 1);
           GRX_IRFoldEdge edge;
           if (!grx_ir_fold_run_edge(
                   analysis->ir, node->a, cursor - 1, &edge)
@@ -1281,6 +1295,13 @@ static Span walk(Analysis * analysis, uint32_t node_index) {
   }
 
   while (analysis->frames.count > base) {
+    if (grx_work(analysis->ir->work, 1) != GRX_OK) {
+      if (analysis->failure == GRX_OK) {
+        analysis->failure = GRX_ERR_LIMIT;
+      }
+      analysis->frames.count = base;
+      break;
+    }
     WalkFrame * frame
         = GRX_ARENA_AT(WalkFrame, &analysis->frames, analysis->frames.count - 1);
     if (!frame) {
@@ -1380,6 +1401,9 @@ GRX_Result grx_analyze_ir(GRX_IR * ir, GRX_Facts * out_facts) {
   out_facts->has_duplicate_names = 0;
   for (size_t i = 0; i < ir->nodes.count && !out_facts->has_duplicate_names;
       i++) {
+    if (grx_work(ir->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_IRNode * node = grx_ir_node(ir, (uint32_t)i);
     if (!node || node->kind != GRX_IR_CAPTURE
         || node->b == GRX_INDEX_NONE) {
@@ -1390,6 +1414,9 @@ GRX_Result grx_analyze_ir(GRX_IR * ir, GRX_Facts * out_facts) {
       continue;
     }
     for (size_t j = i + 1; j < ir->nodes.count; j++) {
+      if (grx_work(ir->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       const GRX_IRNode * other = grx_ir_node(ir, (uint32_t)j);
       if (!other || other->kind != GRX_IR_CAPTURE
           || other->b == GRX_INDEX_NONE) {

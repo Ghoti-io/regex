@@ -1053,7 +1053,7 @@ TEST(Sets, EcmaScriptsWhitespaceIsNotUnicodesWhiteSpace) {
   // White_Space since Unicode 4.0.1. Deriving the set from the UCD would
   // quietly drop it, so it is written out.
   GRX_CharClass cls;
-  grx_charclass_init(&cls, nullptr);
+  grx_charclass_init(&cls, nullptr, nullptr);
   ASSERT_EQ(grx_named_set(&cls, GRX_SET_ES_SPACE, nullptr), GRX_OK);
 
   EXPECT_TRUE(grx_charclass_contains(&cls, 0xFEFF));
@@ -1107,7 +1107,7 @@ TEST(Sets, TheShorthandsResolveToTheDialectsDefinitions) {
 
   for (const auto & test : cases) {
     GRX_CharClass cls;
-    grx_charclass_init(&cls, nullptr);
+    grx_charclass_init(&cls, nullptr, nullptr);
     ASSERT_EQ(grx_shorthand_set(&cls, test.shorthands, test.word_set,
                   test.mongolian, test.kind, nullptr),
         GRX_OK);
@@ -1152,7 +1152,7 @@ TEST(Sets, TheNamedSetsAFrontEndCannotSpellDirectly) {
 
   for (const auto & test : cases) {
     GRX_CharClass cls;
-    grx_charclass_init(&cls, nullptr);
+    grx_charclass_init(&cls, nullptr, nullptr);
     ASSERT_EQ(grx_named_set(&cls, test.set, nullptr), GRX_OK)
         << "set " << test.set;
     EXPECT_TRUE(grx_charclass_contains(&cls, test.inside)) << "set " << test.set;
@@ -1162,7 +1162,7 @@ TEST(Sets, TheNamedSetsAFrontEndCannotSpellDirectly) {
   }
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, nullptr);
+  grx_charclass_init(&cls, nullptr, nullptr);
   EXPECT_EQ(grx_named_set(&cls, GRX_SET_COUNT, nullptr), GRX_ERR_INVALID);
   EXPECT_EQ(grx_named_set(&cls, (GRX_NamedSet)9999, nullptr), GRX_ERR_INVALID);
 
@@ -1218,7 +1218,7 @@ TEST(Sets, TheNewlineSetsAreNamedInOnePlace) {
 
   for (const auto & test : cases) {
     GRX_CharClass cls;
-    grx_charclass_init(&cls, nullptr);
+    grx_charclass_init(&cls, nullptr, nullptr);
     ASSERT_EQ(grx_newline_set(&cls, test.newlines, nullptr), GRX_OK);
     EXPECT_TRUE(grx_charclass_contains(&cls, test.inside));
     EXPECT_FALSE(grx_charclass_contains(&cls, test.outside));
@@ -1228,7 +1228,7 @@ TEST(Sets, TheNewlineSetsAreNamedInOnePlace) {
   // POSIX without REG_NEWLINE has no line terminators at all, and the empty
   // set is a real answer rather than a failure.
   GRX_CharClass none;
-  grx_charclass_init(&none, nullptr);
+  grx_charclass_init(&none, nullptr, nullptr);
   EXPECT_EQ(grx_newline_set(&none, GRX_NEWLINES_NONE, nullptr), GRX_OK);
   EXPECT_EQ(grx_charclass_size(&none), 0u);
   grx_charclass_clear(&none);

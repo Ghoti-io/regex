@@ -217,6 +217,8 @@ static const DiagRow diag_table[GRX_DIAG_COUNT] = {
   [GRX_DIAG_FEATURE_NOT_SUPPORTED]
       = {"this dialect does not have the requested feature",
           GRX_ERR_UNSUPPORTED},
+  [GRX_DIAG_COMPILE_STOPPED]
+      = {"the caller stopped the compile", GRX_ERR_LIMIT},
   [GRX_DIAG_PREVIOUS_SUBSTITUTE_UNAVAILABLE]
       = {"previous substitute state is unavailable", GRX_ERR_UNSUPPORTED},
 };

@@ -111,7 +111,7 @@ Bitmap empty_bitmap() { return Bitmap(kCodePointCount, false); }
 class Class {
 public:
   explicit Class(const GRX_Allocator * allocator = nullptr) {
-    grx_charclass_init(&cls_, allocator);
+    grx_charclass_init(&cls_, allocator, nullptr);
   }
   Class(const Class &) = delete;
   Class & operator=(const Class &) = delete;
@@ -738,7 +738,7 @@ TEST(CharClass, ClearReleasesTheRangesThroughItsOwnAllocator) {
   grxtest::CountingAllocator allocator;
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, allocator.get());
+  grx_charclass_init(&cls, allocator.get(), nullptr);
   ASSERT_EQ(grx_charclass_add_range(&cls, 'a', 'z', nullptr), GRX_OK);
   cls.negated = 1;
 

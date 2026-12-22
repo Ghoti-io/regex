@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "ir_internal.h"
 
 /** As in the AST dump: a debugging aid must not overflow the stack. */
@@ -205,6 +206,17 @@ GRX_Result grx_ir_create(const GRX_Allocator * allocator,
 
   *out_ir = ir;
   return GRX_OK;
+}
+
+void grx_ir_charge(GRX_IR * ir, GRX_Work * work) {
+  ir->work = work;
+  ir->nodes.work = work;
+  grx_class_table_charge(&ir->classes, work);
+  ir->names.work = work;
+  ir->marks.work = work;
+  ir->scan_lists.work = work;
+  ir->fold_runs.work = work;
+  ir->look_spans.work = work;
 }
 
 GRX_Result grx_ir_add_node(GRX_IR * ir, GRX_IRKind kind, size_t offset,

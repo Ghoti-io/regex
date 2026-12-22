@@ -43,6 +43,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../syntax/syntax_internal.h"
 #include "../unicode/unicode_internal.h"
@@ -136,7 +137,8 @@ static size_t encode(uint32_t character, int split, char * out) {
  * take their widths from the same encoder, so they cannot disagree.
  */
 static GRX_Result rewrite(const GRX_TextView * source, int split,
-    const GRX_Allocator * allocator, GRX_Error * out_error, Rewritten * out) {
+    const GRX_Allocator * allocator, GRX_Work * work, GRX_Error * out_error,
+    Rewritten * out) {
   *out = (Rewritten) {NULL, 0, NULL};
 
   size_t bytes = 0;
@@ -144,6 +146,10 @@ static GRX_Result rewrite(const GRX_TextView * source, int split,
     size_t at = 0;
     size_t units = 0;
     for (size_t i = 0; i < source->length; i += units) {
+      GRX_Result result = grx_work(work, 1);
+      if (result != GRX_OK) {
+        return result;
+      }
       uint32_t character = character_at(source, i, &units);
       if (!units) {
         return grx_error_set(out_error, GRX_ERR_SYNTAX,
@@ -234,6 +240,9 @@ static void restore_pattern(
   }
 
   for (size_t i = 0; i < pattern->nodes.count; i++) {
+    if (grx_work(pattern->work, 1) != GRX_OK) {
+      break;
+    }
     GRX_Node * node = grx_pattern_node(pattern, (uint32_t)i);
     if (node->kind == GRX_NODE_CALLOUT) {
       // The one node with a second offset of its own; see the payload table.
@@ -245,6 +254,9 @@ static void restore_pattern(
     restore(rewritten, &node->offset, &node->length);
   }
   for (size_t i = 0; i < pattern->class_items.count; i++) {
+    if (grx_work(pattern->work, 1) != GRX_OK) {
+      break;
+    }
     GRX_ClassItem * item
         = GRX_ARENA_AT(GRX_ClassItem, &pattern->class_items, i);
     restore(rewritten, &item->offset, &item->length);
@@ -282,7 +294,7 @@ static GRX_Result check_dialect(GRX_Syntax syntax, uint32_t options,
 GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
     uint32_t options, const GRX_DialectOptions * dialect,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
-    GRX_Error * out_error, GRX_Pattern ** out_pattern) {
+    GRX_Work * work, GRX_Error * out_error, GRX_Pattern ** out_pattern) {
   if (!source || !out_pattern || !limits || !allocator
       || (!source->data && source->length)
       || (unsigned)source->encoding >= (unsigned)GRX_TEXT_ENCODING_COUNT) {
@@ -297,7 +309,7 @@ GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
   int utf16 = (options & GRX_OPT_UTF16) != 0;
   if (source->encoding == GRX_TEXT_UTF8 && !utf16) {
     return grx_parse_pattern(source->data, source->length, syntax, options,
-        limits, allocator, out_error, out_pattern);
+        limits, allocator, work, out_error, out_pattern);
   }
 
   // Checked here as well as in the parser, because the limit counts what the
@@ -311,13 +323,13 @@ GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
   inner.max_pattern_length = 0;
 
   Rewritten rewritten;
-  result = rewrite(source, utf16 && !(options & GRX_OPT_UTF), allocator,
+  result = rewrite(source, utf16 && !(options & GRX_OPT_UTF), allocator, work,
       out_error, &rewritten);
   if (result == GRX_OK) {
     GRX_Error error;
     grx_error_clear(&error);
     result = grx_parse_pattern(rewritten.text, rewritten.length, syntax,
-        options, &inner, allocator, &error, out_pattern);
+        options, &inner, allocator, work, &error, out_pattern);
     if (result == GRX_OK) {
       restore_pattern(&rewritten, *out_pattern);
       (*out_pattern)->text_length = source->length;

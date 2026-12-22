@@ -68,6 +68,16 @@
 /** How many characters, slots or trail entries one unit of work covers. */
 #define BLOCK 16u
 
+/**
+ * How much work a search does before it looks ahead for the unit that every
+ * match consumes; after that it looks at twice the total, and twice that.
+ *
+ * Most searches of a loop over every match are done well within this and pay
+ * nothing for it. One that is not has, at any time, done at most twice what it
+ * had done when it last looked.
+ */
+#define LOOK_AHEAD 64u
+
 /** What a choice is, in the top two bits of the word that names its place. */
 #define CHOICE_ALTERNATIVE 0u        ///< Continue at the instruction.
 #define CHOICE_LOOP ((uint32_t)1 << 30) ///< A LOOP that can give back.
@@ -149,6 +159,9 @@ struct GRX_Run {
   uint32_t flags;     ///< GRX_RunFlag bits.
 
   uint32_t start;     ///< Where the current attempt began.
+  uint64_t look_at;   ///< The work at which to look ahead; UINT64_MAX: never.
+  uint32_t assured;   ///< Past the unit last found by looking ahead.
+  uint32_t ahead;     ///< Where looking ahead has come to, or UNSET.
   uint32_t pc;        ///< The instruction, or the one a phase belongs to.
   uint32_t position;  ///< Where in the subject.
   uint32_t look;      ///< The innermost assertion's choice, or UNSET.
@@ -996,6 +1009,14 @@ GRX_Result grx_run_start(GRX_Run * run, size_t begin, uint32_t flags) {
   run->trail.count = run->trail.segments = run->trail.capacity = 0;
   run->used = 0;
   run->look = UNSET;
+  // An anchored search looks at one position and is asked again at the next,
+  // so looking ahead from each would cost the square of the text.
+  run->look_at = run->program->required == GRX_INDEX_NONE
+          || (flags & GRX_RUN_ANCHORED)
+      ? UINT64_MAX
+      : LOOK_AHEAD;
+  run->assured = 0;
+  run->ahead = UNSET;
   run->phase = PHASE_BEGIN;
   run->result = GRX_OK;
   run->work = 0;
@@ -1025,6 +1046,86 @@ static GRX_Result begin_run(GRX_Run * run, const GRX_TextView * subject) {
   return GRX_OK;
 }
 
+/**
+ * Look ahead for the unit that every match consumes.
+ *
+ * From the attempt being made, or the last one, so that no match still to be
+ * found begins earlier. Where there is no such unit the search is over. A loop
+ * over every match looks at each unit about once: a match from here reaches the
+ * unit this finds, and the next search begins after it.
+ *
+ * @return What is left of the budget, which is not 0 to begin with.
+ */
+static uint64_t look_ahead(
+    GRX_Run * run, const GRX_TextView * subject, uint64_t budget) {
+  uint32_t required = run->program->required;
+  uint32_t at = run->ahead;
+  size_t left = run->length - at;
+  size_t span = budget < left / BLOCK + 1 ? (size_t)budget * BLOCK : left;
+  size_t looked = 0;
+  int found = 0;
+  if (subject->encoding == GRX_TEXT_LATIN1) {
+    const uint8_t * from = (const uint8_t *)subject->data + at;
+    const uint8_t * hit = span && required < 0x100u
+        ? memchr(from, (int)required, span)
+        : NULL;
+    found = hit != NULL;
+    looked = hit ? (size_t)(hit - from) : span;
+  }
+  else {
+    const uint16_t * from = (const uint16_t *)subject->data + at;
+    while (looked < span && from[looked] != required) {
+      looked++;
+    }
+    found = looked < span;
+  }
+  budget -= looked ? (looked + (found ? 1 : 0) - 1) / BLOCK + 1 : 1;
+  run->ahead = at + (uint32_t)looked;
+  if (found) {
+    run->assured = run->ahead + 1;
+    run->ahead = UNSET;
+  }
+  else if (run->ahead >= run->length) {
+    run->phase = PHASE_NO_MATCH;
+  }
+  return budget;
+}
+
+/** Go on with a search, for as much work as is given. */
+static void run_for(
+    GRX_Run * run, const GRX_TextView * subject, uint64_t budget) {
+  while (budget && run->phase < PHASE_MATCHED) {
+    // Where to look ahead is a total and not a place in the steps, so that
+    // they do not decide it.
+    if (run->ahead == UNSET && run->work >= run->look_at) {
+      if (run->start >= run->assured) {
+        run->ahead = run->start;
+      }
+      else {
+        run->look_at = run->work * 2;
+      }
+    }
+    uint64_t given = budget;
+    uint64_t rest;
+    if (run->ahead != UNSET) {
+      rest = look_ahead(run, subject, given);
+      if (run->ahead == UNSET) {
+        run->look_at = (run->work + given - rest) * 2;
+      }
+    }
+    else {
+      uint64_t until = run->look_at - run->work;
+      given = given < until ? given : until;
+      rest = subject->encoding == GRX_TEXT_LATIN1
+          ? run_latin1(run, subject->data, given)
+          : run->program->code_points ? run_points(run, subject->data, given)
+                                      : run_units(run, subject->data, given);
+    }
+    run->work += given - rest;
+    budget -= given - rest;
+  }
+}
+
 GRX_Result grx_run_step(GRX_Run * run, const GRX_TextView * subject,
     uint64_t work, GRX_RunStatus * out_status) {
   if (!run || !subject || !out_status || run->phase == PHASE_IDLE
@@ -1046,12 +1147,7 @@ GRX_Result grx_run_step(GRX_Run * run, const GRX_TextView * subject,
   if (run->phase < PHASE_MATCHED) {
     uint64_t most = run->limits.max_steps ? run->limits.max_steps : UINT64_MAX;
     uint64_t left = most - run->work;
-    uint64_t budget = work < left ? work : left;
-    uint64_t rest = subject->encoding == GRX_TEXT_LATIN1
-        ? run_latin1(run, subject->data, budget)
-        : run->program->code_points ? run_points(run, subject->data, budget)
-                                    : run_units(run, subject->data, budget);
-    run->work += budget - rest;
+    run_for(run, subject, work < left ? work : left);
     run->match->steps
         = run->work < SIZE_MAX ? (size_t)run->work : SIZE_MAX;
     if (run->phase == PHASE_MATCHED) {

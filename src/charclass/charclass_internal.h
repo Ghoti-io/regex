@@ -65,6 +65,7 @@ typedef struct GRX_CharClass {
   size_t count;                    ///< Ranges in use.
   size_t capacity;                 ///< Ranges allocated.
   int negated;                     ///< Non-zero for `[^...]`.
+  GRX_Work * work;                 ///< Charged for what is done to it, or NULL.
 } GRX_CharClass;
 
 /**
@@ -72,8 +73,10 @@ typedef struct GRX_CharClass {
  *
  * @param cls The class. NULL is ignored.
  * @param allocator Where ranges will come from. NULL uses the default.
+ * @param work What to charge. NULL charges nothing.
  */
-void grx_charclass_init(GRX_CharClass * cls, const GRX_Allocator * allocator);
+void grx_charclass_init(GRX_CharClass * cls, const GRX_Allocator * allocator,
+    GRX_Work * work);
 
 /**
  * @brief Add one inclusive range to a class, keeping it sorted and disjoint.
@@ -300,6 +303,18 @@ typedef struct GRX_ClassTable {
  */
 void grx_class_table_init(GRX_ClassTable * table,
     const GRX_Allocator * allocator, size_t max_ranges);
+
+/**
+ * @brief Say what to charge for what is added.
+ *
+ * @param table The table. Not NULL.
+ * @param work The count, or NULL to charge nothing.
+ */
+static inline void grx_class_table_charge(
+    GRX_ClassTable * table, GRX_Work * work) {
+  table->refs.work = work;
+  table->ranges.work = work;
+}
 
 /**
  * @brief Add one canonical class, copying its ranges in.

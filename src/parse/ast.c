@@ -466,10 +466,31 @@ GRX_Result grx_pattern_parse_with_allocator(const char * pattern,
       allocator, out_error, out_pattern);
 }
 
+void grx_pattern_charge(GRX_Pattern * pattern, GRX_Work * work) {
+  pattern->work = work;
+  pattern->nodes.work = work;
+  pattern->literals.work = work;
+  pattern->class_items.work = work;
+  pattern->names.work = work;
+  pattern->strings.work = work;
+}
+
 GRX_Result grx_pattern_parse_text(const GRX_TextView * pattern,
     GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Pattern ** out_pattern) {
+  return grx_pattern_parse_polled(pattern, syntax, options, dialect, limits,
+      allocator, NULL, NULL, out_error, out_pattern);
+}
+
+GRX_Result grx_pattern_parse_polled(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    const GRX_CompilePoll * poll, uint64_t * out_work, GRX_Error * out_error,
+    GRX_Pattern ** out_pattern) {
+  if (out_work) {
+    *out_work = 0;
+  }
   if (!out_pattern) {
     return GRX_ERR_INVALID;
   }
@@ -488,8 +509,23 @@ GRX_Result grx_pattern_parse_text(const GRX_TextView * pattern,
     allocator = grx_allocator_default();
   }
 
-  return grx_parse_source(pattern, syntax, options, dialect, limits, allocator,
-      out_error, out_pattern);
+  GRX_Work count;
+  GRX_Work * work = grx_work_begin(&count, poll, out_work);
+  GRX_Result result = grx_parse_source(pattern, syntax, options, dialect,
+      limits, allocator, work, out_error, out_pattern);
+  if (out_work) {
+    *out_work = count.total;
+  }
+  if (grx_work_stopped(work)) {
+    grx_pattern_free(*out_pattern);
+    *out_pattern = NULL;
+    return grx_error_set(
+        out_error, GRX_ERR_LIMIT, GRX_DIAG_COMPILE_STOPPED, GRX_NPOS, 0);
+  }
+  if (*out_pattern) {
+    grx_pattern_charge(*out_pattern, NULL);
+  }
+  return result;
 }
 
 GRX_Syntax grx_pattern_syntax(const GRX_Pattern * pattern) {

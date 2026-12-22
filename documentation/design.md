@@ -835,9 +835,71 @@ width, nor of the machine. The tests hold it to that exactly. Limits count what
 the current search uses, so whether one is refused does not depend on what the
 run was used for before.
 
+**It rules texts out.** Two things about a pattern are worked out when it is
+compiled: the units a match can begin with, and one unit that every match
+consumes, if there is such a thing. The search goes from one possible beginning
+to the next. When it has done 64 units of work without an answer it looks ahead,
+once, for the needed unit; where there is none the search is over, so `/^.*?Z/`
+costs a scan of a text without a `Z` and not an attempt over all of it, and
+`/(a+)+Z/` is not exponential in one. Where there is one, the search goes on and
+looks again when its work has doubled, if it has passed the unit it found. A
+short search never looks, so a loop over many near matches pays nothing for it,
+and what looking costs in such a loop is bounded by the text: a match reaches
+the unit that was found, and the next search begins after it. A sticky search
+does not look ahead, because it is one position's search and its caller makes
+one at each position. When to look is a total of work and not a place in the
+steps, and a scan is charged a unit for each sixteen characters.
+
 **What it does not have** is a linear bound. `(a+)+$` is exponential in it, as
 in the engines it answers to, and a caller polls between steps or sets
 `max_steps`. The lazy DFA and the bit-state memo read bytes.
+
+### 3.8 A compile that can be ended
+
+The limits bound what a compile makes and not what it costs. Within the
+defaults, 64 KB of pattern can take seconds: a run of `[\p{L}]` closes the same
+large set under case folding once for each class, and intersecting sets of
+strings compares them all. A caller that must answer to somebody while it
+compiles gives a `GRX_CompilePoll`, and `grx_regex_compile_polled()` and
+`grx_pattern_parse_polled()` call it as they go.
+
+**It is asked, not suspended.** A compile that could be left and come back to
+would keep the parser's and the lowering's recursion as data, for every dialect,
+and what it would buy over being ended is the ability to do something else in
+the middle of making a regex. The hook is called from inside the compile, on its
+thread, and answers whether to go on. A regex compile ended is a regex compile
+that can be done again.
+
+**Work is counted as a match's is.** One counter goes through the whole of a
+compile, carried by the parser, the IR, the program, the sets and the arenas.
+Every loop whose length the pattern decides charges it, and so does growing an
+array, which is a copy made in counted pieces rather than one `realloc()`. A
+total is a property of the pattern, the options, the limits and this version's
+tables: not of how often the hook is called, nor of the machine.
+
+**Stopping is sticky**, so a phase that notices late, or cannot fail, is
+harmless: every later charge fails, the hook is not called again, and the entry
+point asks the counter and not the phases whether the compile was stopped. It
+reports `GRX_DIAG_COMPILE_STOPPED` and has released everything.
+
+**How often, in time.** Measured once, on x86-64 at `-O2`, over 63 patterns
+chosen to be long somewhere and six sets of flags, the best of nine compiles
+for each question: at the default interval of 4,096 units the hook is asked
+every 7 to 41 microseconds on average, and the longest it waited anywhere was
+0.33 milliseconds. A compile told to stop returned within 0.35 milliseconds,
+nearly all of it giving memory back. The longest compile of them took six
+seconds, and its longest wait was 0.07 milliseconds. Asking made the long ones
+up to 17% slower, most of them less, because arrays are then grown by copying;
+the counting that is always there costs a compile that is not polled 1 to 4% of
+its instructions.
+
+**Native stack.** Reading a pattern and lowering it are recursive, one level for
+each the pattern nests, and nothing else in a compile is. `compile.h` publishes
+what that comes to, `GRX_COMPILE_STACK_BASE` and
+`GRX_COMPILE_STACK_PER_LEVEL`, for a caller that checks its headroom; with
+`max_nesting_depth` they bound it. `tests/unit/test_stack.cpp` measures each
+construct that nests against them. The most it has found is 20 KB for one level
+and 860 bytes for each more.
 
 ## 4. The dialect model
 
@@ -1265,10 +1327,11 @@ now and will not be later.
 | `core.h` | `GRX_Error` gains `length` and `diag`; `GRX_Diag` enum; `grx_diag_string()`. `GRX_Limits` gains the three fields in §6.2. |
 | `compile.h` | `GRX_Facts` and `grx_regex_facts()`: the analysis results of §3.3, so a caller can ask "is this regular" before deciding to run it. |
 | `exec.h` | `GRX_SearchOptions` (window, flags, engine, limits) and `grx_regex_search_ex()` / `grx_regex_match_ex()`; `grx_regex_search_next()`; `grx_match_steps()`; `grx_match_mark()`; `grx_match_error()` (§6.4); `grx_match_span()` convenience for group 0. |
+| `pattern.h`, `compile.h` | `GRX_CompilePoll`, `grx_pattern_parse_polled()` and `grx_regex_compile_polled()`: a compile its caller can end (§3.8). |
 | `run.h` *(new)* | `GRX_Run`: matching over UTF-16 and Latin-1, in steps of bounded work (§3.7). |
 | `subst.h` *(new)* | `grx_regex_replace()` with the dialect's template grammar, `grx_regex_split()`. See [dialects.md](dialects.md) §5.11 for the template decisions. |
 | `unicode.h` *(new, small)* | `grx_utf8_validate()`, so a caller can find the offset of a bad sequence after `GRX_ERR_INVALID`. Nothing else from the Unicode module is public. |
-| `pattern.h` | unchanged; `grx_pattern_lint()` reserved for the JSON Schema subset check, a later package. |
+| `pattern.h` | otherwise unchanged; `grx_pattern_lint()` reserved for the JSON Schema subset check, a later package. |
 
 Nothing is removed. `grx_regex_search()` and `grx_regex_match()` become thin
 wrappers over the `_ex` forms with default options.
@@ -1285,7 +1348,8 @@ include/ghoti.io/regex/
   core.h syntax.h pattern.h compile.h exec.h run.h subst.h unicode.h version.h
   regex.h
 
-src/core/        result strings, limits, diagnostics, allocator     [core]
+src/core/        result strings, limits, diagnostics, allocator,
+                 the work of a compile                              [core]
 src/unicode/     utf8.c casefold.c props.c names.c                  [unicode]
 src/unicode/tables/   generated from the UCD; never edited by hand  [unicode]
 src/charclass/   range sets: canonicalise, union, intersect,

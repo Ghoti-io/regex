@@ -191,6 +191,16 @@ void grx_program_init(GRX_Program * program, const GRX_Allocator * allocator,
   program->search_start = GRX_SEARCH_START_ATTEMPT;
 }
 
+void grx_program_charge(GRX_Program * program, GRX_Work * work) {
+  program->insts.work = work;
+  grx_class_table_charge(&program->classes, work);
+  program->scalar_scopes.work = work;
+  program->scan_lists.work = work;
+  program->look_spans.work = work;
+  program->callouts.work = work;
+  program->callout_strings.work = work;
+}
+
 GRX_Result grx_program_add(
     GRX_Program * program, const GRX_Inst * inst, uint32_t * out_index) {
   if (!program || !inst) {

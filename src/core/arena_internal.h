@@ -51,6 +51,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "work_internal.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -72,6 +74,9 @@ typedef struct GRX_Arena {
   size_t capacity;     ///< Elements allocated.
   size_t limit;        ///< Cap on `count`; 0 means no cap.
   GRX_Diag diag;       ///< Reported when `limit` would be exceeded.
+  GRX_Work * work;     ///< Charged for each append and copy, or NULL. Set
+                       ///< after init by a compile, and cleared from what
+                       ///< outlives it.
 } GRX_Arena;
 
 /**

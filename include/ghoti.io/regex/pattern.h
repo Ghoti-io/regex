@@ -209,6 +209,62 @@ GRX_API GRX_Result grx_pattern_parse_text(const GRX_TextView * pattern,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Pattern ** out_pattern);
 
+/** Work between two calls of a @ref GRX_CompilePoll that names no interval. */
+#define GRX_COMPILE_POLL_INTERVAL 4096u
+
+/**
+ * @brief A function a parse or a compile calls as it works.
+ *
+ * What it is for is ending one: a pattern from a stranger can take seconds to
+ * compile inside the default limits, and nobody may have that long. It is
+ * called on the thread that is compiling, from inside the compile, so what it
+ * may do is look and answer. It must not use the pattern or the regex being
+ * built, and must return: a compile can be ended from here and not suspended.
+ *
+ * Work is counted by what the pattern, the options and the limits make the
+ * compile do - a character read, a node or an instruction visited, a range
+ * compared, sixteen elements copied - and never by time or by anything about
+ * the machine. The same compile does the same work wherever it runs and
+ * however often it is polled. How much a pattern costs may change with the
+ * version of the library, the version of Unicode included.
+ */
+typedef struct GRX_CompilePoll {
+  /**
+   * @brief Called each time another interval of work has been done.
+   *
+   * @param context The `context` field.
+   * @param work The work since the parse or compile began.
+   * @return 0 to carry on; anything else to stop, after which it is not
+   *   called again.
+   */
+  int (*poll)(void * context, uint64_t work);
+  void * context;    ///< Passed to `poll`.
+  uint64_t interval; ///< Work between calls, or 0 for
+                     ///< GRX_COMPILE_POLL_INTERVAL.
+} GRX_CompilePoll;
+
+/**
+ * @brief grx_pattern_parse_text(), asking as it goes whether to stop.
+ *
+ * @param pattern The pattern text. NULL is invalid.
+ * @param syntax The dialect to read it in.
+ * @param options @ref GRX_Option bits, or GRX_OPT_NONE.
+ * @param dialect Which edition and features. NULL is the newest edition.
+ * @param limits Caps to apply. NULL uses grx_limits_default().
+ * @param allocator Allocator for the pattern. NULL uses the default.
+ * @param poll Whom to ask. NULL asks nobody.
+ * @param out_work Receives the work done, whatever the result. Optional.
+ * @param out_error Receives the failure position and message. Optional.
+ * @param out_pattern Receives the parsed pattern on success.
+ * @return As grx_pattern_parse_text(), and with the same pattern; or
+ *   GRX_ERR_LIMIT with GRX_DIAG_COMPILE_STOPPED when `poll` said to stop.
+ */
+GRX_API GRX_Result grx_pattern_parse_polled(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    const GRX_CompilePoll * poll, uint64_t * out_work, GRX_Error * out_error,
+    GRX_Pattern ** out_pattern);
+
 /**
  * @brief The dialect a pattern was parsed in.
  *

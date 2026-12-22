@@ -272,8 +272,7 @@ std::vector<Row> gap_rows() {
 }
 
 /** The ids whose cases are C++ below rather than rows of the file. */
-const char * const CODE_GAPS[] = {
-    "ES-11", "ES-12", "ES-13", "ES-14"};
+const char * const CODE_GAPS[] = {"ES-11", "ES-12", "ES-13"};
 
 GRX_Limits steps(size_t max_steps) {
   GRX_Limits limits;
@@ -422,10 +421,10 @@ TEST(EcmascriptGaps, ARunningMatchCannotBeInterrupted) {
   EXPECT_EQ(calls, 0) << "ES-13 is fixed: the caller's hook ran";
 }
 
-// ES-14, and the differences a new member or function of exec.h would close
-// rather than a changed answer (ES-11, ES-12, ES-13): no case above can see an
-// API arrive, so these pin the API as it stands. run.h is where a match is
-// counted, continued and interrupted, and tests/unit/test_run.cpp tests it.
+// The differences a new member or function of exec.h would close rather than a
+// changed answer (ES-11, ES-12, ES-13): no case above can see an API arrive, so
+// this pins the API as it stands. run.h is where a match is counted, continued
+// and interrupted, and tests/unit/test_run.cpp tests it.
 TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
   const std::set<std::string> exec = {"grx_match_count", "grx_match_create",
       "grx_match_destroy", "grx_match_dump", "grx_match_engine",
@@ -437,17 +436,6 @@ TEST(EcmascriptGaps, TheApiStillLacksWhatTheAuditSaysItLacks) {
   EXPECT_EQ(declared("exec.h"), exec)
       << "exec.h changed: if the new function continues a match or interrupts "
          "one, see ES-11 to ES-13";
-
-  const std::set<std::string> compile = {"grx_facts_init",
-      "grx_regex_capture_count", "grx_regex_capture_index",
-      "grx_regex_capture_name", "grx_regex_compile",
-      "grx_regex_compile_pattern", "grx_regex_compile_text",
-      "grx_regex_compile_with_allocator",
-      "grx_regex_dump", "grx_regex_facts", "grx_regex_free",
-      "grx_regex_program_size", "grx_regex_syntax"};
-  EXPECT_EQ(declared("compile.h"), compile)
-      << "compile.h changed: see whether ES-14 (a compile that can be polled) "
-         "is now closed";
 
   // A new member is the other way a hook or a budget could arrive.
   EXPECT_EQ(sizeof(GRX_SearchOptions), 2 * sizeof(size_t)

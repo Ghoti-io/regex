@@ -503,7 +503,11 @@ TEST(RunSteps, ScansLoopsAndComparisonsAreAllCharged) {
       {u"[bc]", 0, std::u16string(size, u'a'), size / 16},
       {u"^a*", 0, std::u16string(size, u'a'), size / 16},
       // A loop giving characters back, to a literal it never finds.
-      {u"^a*b", 0, std::u16string(size, u'a'), size / 8},
+      {u"^a*b|^c", 0, std::u16string(size, u'a'), size / 8},
+      // A scan ahead for a unit that is not there, and one that is.
+      {u"^.*?b", 0, std::u16string(size, u'a'), size / 16},
+      {u"a.*?b", 0, std::u16string(size, u'a') + u"b", size / 16},
+      {u"^a*\u0416", 0, std::u16string(size, u'a'), size / 16},
       // A backreference, exact and folded, forwards and backwards.
       {u"^(a*)b\\1$", 0,
           std::u16string(size / 2, u'a') + u"b"
@@ -534,6 +538,76 @@ TEST(RunSteps, ScansLoopsAndComparisonsAreAllCharged) {
     EXPECT_EQ(r.search(c.subject, 0, GRX_RUN_NONE, 1), want);
     EXPECT_EQ(grx_run_work(r.run), work) << "steps cost something else";
   }
+}
+
+TEST(RunSteps, ACharacterThatEveryMatchNeedsIsLookedForFirst) {
+  // Without one ahead there is nothing to try, which costs a scan and not the
+  // attempt, or the attempt from each position, that would have found out.
+  size_t size = 1 << 14;
+  GRX_Limits limits = unlimited();
+  limits.max_steps = 1 << 20; // One of them would otherwise never end.
+  std::u16string text(size, u'a');
+  for (const char16_t * pattern :
+      {u"^.*?Z", u"a.*?Z", u"(a+)+Z", u"(?:a|a)*?Z\\w?", u"a.*\u0416",
+          u"(?=a)(a*)\\1Zb?"}) {
+    Runner r(pattern, 0, &limits);
+    EXPECT_EQ(r.search(text), "nomatch");
+    EXPECT_LE(grx_run_work(r.run), size / 16 + 64);
+    // Where it is there the search is the search it was.
+    EXPECT_EQ(r.search(std::u16string(u"aaaaZ\u0416")).substr(0, 2), "0-");
+  }
+}
+
+TEST(RunSteps, ACharacterThatSomeMatchesDoNotNeedRulesNothingOut) {
+  struct {
+    const char16_t * pattern;
+    uint32_t options;
+    const char16_t * subject;
+    const char * want;
+  } cases[] = {
+      {u"a|Z", 0, u"xa", "1-2"}, {u"aZ?", 0, u"xa", "1-2"},
+      {u"a(?:Z|b)", 0, u"xab", "1-3"}, {u"a(?:bZ)*", 0, u"xab", "1-2"},
+      {u"a(?!Z)b*", 0, u"xab", "1-3"}, {u"(?<!Z)ab", 0, u"xab", "1-3"},
+      {u"a(?:(?=Z)|b)", 0, u"xab", "1-3"},
+      {u"aZ", GRX_OPT_CASELESS, u"xaz", "1-3"},
+      // Needed, but behind the match and not in what is left of the text.
+      {u"(?<=Z)ab", 0, u"Zab", "1-3"},
+      // An astral character is not one unit, and half of one is not a match.
+      {u"a\\u{1F600}", U, u"xa\xD83D\xDE00", "1-4"},
+      {u"a\\uD83D", 0, u"xa\xD83D\xDE00", "1-3"},
+      {u"a\\uD83D", U, u"xa\xD83D\xDE00", "nomatch"},
+  };
+  for (const auto & c : cases) {
+    Runner r(c.pattern, c.options);
+    EXPECT_EQ(r.search(std::u16string(c.subject)), c.want)
+        << "case " << (&c - cases);
+  }
+}
+
+TEST(RunSteps, ManyShortSearchesOfALongTextDoNotEachReadItAll) {
+  // A tokenizer: sticky, at every offset, for something that needs a character
+  // far away or nowhere. And every match of a pattern that needs one.
+  std::u16string text = repeat(u"ab ", 4000);
+  GRX_TextView subject = view(text);
+  uint64_t work = 0;
+  Runner first(u"b.*?Z");
+  for (size_t at = 0; at < 200; at++) {
+    first.search(subject, at, GRX_RUN_ANCHORED, GRX_RUN_UNBOUNDED);
+    work += at % 3 == 1 ? 0 : grx_run_work(first.run);
+  }
+  EXPECT_LE(work, 200u * 8) << "a position it cannot begin at costs little";
+
+  Runner near(u"b(?: ab){40}Z");
+  work = 0;
+  for (size_t at = 0; at < 200; at++) {
+    near.search(subject, at, GRX_RUN_ANCHORED, GRX_RUN_UNBOUNDED);
+    work += grx_run_work(near.run);
+  }
+  EXPECT_LE(work, 200u * 100) << "a sticky search does not look past itself";
+
+  Runner words(u"a.*?b");
+  EXPECT_EQ(words.all(subject, &work).size(), 4000u);
+  EXPECT_LE(work, 4000u * 16);
 }
 
 TEST(RunSteps, EveryMatchOfALongTextCostsInProportionToIt) {
@@ -815,7 +889,7 @@ TEST(RunMemory, EveryAllocationFailureIsReportedAndNothingLeaks) {
 
 TEST(RunMemory, AnUnfinishedRunCanBeDestroyed) {
   grxtest::CountingAllocator allocator;
-  std::u16string pattern = u"(a|b)*c";
+  std::u16string pattern = u"(a|b)*[cd]";
   std::u16string subject = repeat(u"ab", 500);
   GRX_TextView source = view(pattern);
   GRX_TextView text = view(subject);

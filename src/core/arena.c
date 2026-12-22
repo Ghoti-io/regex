@@ -89,9 +89,27 @@ GRX_Result grx_arena_reserve(GRX_Arena * arena, size_t needed) {
     return GRX_ERR_OOM;
   }
 
-  void * grown = gcu_allocator_realloc(arena->allocator, arena->data, bytes);
-  if (!grown) {
-    return GRX_ERR_OOM;
+  void * grown;
+  if (arena->work && arena->count) {
+    // A copy as long as the arena is not one step of anything, so it is made
+    // here, in counted pieces, and not inside the allocator.
+    grown = gcu_allocator_malloc(arena->allocator, bytes);
+    if (!grown) {
+      return GRX_ERR_OOM;
+    }
+    GRX_Result result = grx_work_copy(arena->work, grown, arena->data,
+        arena->count, arena->element_size, 1);
+    if (result != GRX_OK) {
+      gcu_allocator_free(arena->allocator, grown);
+      return result;
+    }
+    gcu_allocator_free(arena->allocator, arena->data);
+  }
+  else {
+    grown = gcu_allocator_realloc(arena->allocator, arena->data, bytes);
+    if (!grown) {
+      return GRX_ERR_OOM;
+    }
   }
 
   arena->data = grown;
@@ -111,7 +129,10 @@ GRX_Result grx_arena_append(
     return GRX_ERR_LIMIT;
   }
 
-  GRX_Result result = grx_arena_reserve(arena, arena->count + 1);
+  GRX_Result result = grx_work(arena->work, 1);
+  if (result == GRX_OK) {
+    result = grx_arena_reserve(arena, arena->count + 1);
+  }
   if (result != GRX_OK) {
     return result;
   }

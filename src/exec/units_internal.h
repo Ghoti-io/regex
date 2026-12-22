@@ -143,6 +143,11 @@ typedef struct GRX_UnitProgram {
   int start_known;
   /** The only unit a match can begin with, or GRX_INDEX_NONE. */
   uint32_t start_single;
+  /**
+   * A unit every match consumes, or GRX_INDEX_NONE. Where the subject has
+   * none left there is nothing to try.
+   */
+  uint32_t required;
 } GRX_UnitProgram;
 
 /**
@@ -150,12 +155,13 @@ typedef struct GRX_UnitProgram {
  *
  * @param regex The regex, with its program and facts filled in.
  * @param anchored Non-zero when the caller asked for the start offset alone.
+ * @param work The compile's count, or NULL.
  * @param out_units Receives the prepared program.
  * @return GRX_OK, GRX_ERR_UNSUPPORTED for a program with an instruction the
  *   engine does not have, GRX_ERR_LIMIT, or GRX_ERR_OOM.
  */
-GRX_Result grx_units_build(
-    const GRX_Regex * regex, int anchored, GRX_UnitProgram ** out_units);
+GRX_Result grx_units_build(const GRX_Regex * regex, int anchored,
+    GRX_Work * work, GRX_UnitProgram ** out_units);
 
 /** @brief Release a prepared program. NULL is ignored. */
 void grx_units_free(GRX_UnitProgram * units);

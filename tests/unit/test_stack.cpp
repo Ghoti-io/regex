@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "test_helpers.h"
@@ -288,7 +289,7 @@ Lowered lower(const std::string & text, GRX_Syntax syntax,
   Lowered out;
   const GRX_Allocator * allocator = grx_allocator_default();
   out.result = grx_parse_pattern(text.data(), text.size(), syntax,
-      GRX_OPT_NONE, &limits, allocator, nullptr, &out.pattern);
+      GRX_OPT_NONE, &limits, allocator, nullptr, nullptr, &out.pattern);
   if (out.result != GRX_OK) {
     return out;
   }
@@ -1106,3 +1107,92 @@ TEST(Stack, LocalReferenceFrontiersPreserveNestedNativeStackBound) {
     }
   }
 }
+
+namespace {
+
+/** What a whole compile, from text to code-unit program, is given to run. */
+struct CompileJob {
+  const std::string * pattern;
+  uint32_t options;
+  Measurement out;
+};
+
+void * compile_on_thread(void * argument) {
+  CompileJob * job = static_cast<CompileJob *>(argument);
+  char * top = frame_address();
+  char * low = top - kPaintBytes;
+  std::memset(low, kPaint, kPaintBytes - 256);
+  const GRX_TextView text
+      = {job->pattern->data(), job->pattern->size(), GRX_TEXT_UTF8};
+  GRX_Regex * regex = nullptr;
+  job->out.result = grx_regex_compile_text(&text, GRX_SYNTAX_ECMASCRIPT,
+      job->options, nullptr, nullptr, nullptr, nullptr, &regex);
+  grx_regex_free(regex);
+  size_t i = 0;
+  while (i < kPaintBytes - 256 && low[i] == static_cast<char>(kPaint)) {
+    i++;
+  }
+  job->out.saturated = (i == 0);
+  job->out.bytes = static_cast<size_t>(top - (low + i));
+  return nullptr;
+}
+
+size_t compile_cost(const std::string & pattern, uint32_t options) {
+  CompileJob job {&pattern, options, {}};
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, kThreadStack);
+  pthread_t thread;
+  int started = pthread_create(&thread, &attributes, compile_on_thread, &job);
+  pthread_attr_destroy(&attributes);
+  EXPECT_EQ(started, 0);
+  if (started == 0) {
+    pthread_join(thread, nullptr);
+  }
+  EXPECT_EQ(job.out.result, GRX_OK) << pattern.substr(0, 40);
+  EXPECT_FALSE(job.out.saturated);
+  return job.out.bytes;
+}
+
+TEST(Stack, CompilingCostsABoundedAmountForEachLevelOfNesting) {
+  SKIP_UNLESS_MEASURABLE();
+  // Parsing and lowering recurse, so a caller that checks how much stack it
+  // has left before it compiles needs a figure to check against. It is
+  // GRX_COMPILE_STACK_BASE and GRX_COMPILE_STACK_PER_LEVEL, and this is what
+  // makes them true. Every construct that nests is here.
+  const std::vector<std::pair<std::string, std::string>> kinds = {
+      {"(", ")"}, {"(?:", ")"}, {"(?<=", ")"}, {"(?!", ")"}, {"(?:", ")?"},
+      {"(?:a|", ")"}, {"(?i:", ")"}, {"(?:b", "|c)"}};
+  constexpr size_t kLevels = 60; // An alternation is a level of its own.
+  uint32_t v = 0;
+  ASSERT_EQ(
+      grx_options_parse(GRX_SYNTAX_ECMASCRIPT, "iv", &v, nullptr), GRX_OK);
+  auto check = [](const std::string & what, size_t shallow, size_t deep) {
+    printf("  %-26s %6zu bytes nested once, %6zu %zu times: %zu a level\n",
+        what.c_str(), shallow, deep, kLevels,
+        deep > shallow ? (deep - shallow) / (kLevels - 1) : 0);
+    EXPECT_LE(shallow, GRX_COMPILE_STACK_BASE) << what;
+    EXPECT_LE(deep - shallow, kLevels * GRX_COMPILE_STACK_PER_LEVEL) << what;
+  };
+  for (uint32_t options : {(uint32_t)GRX_OPT_UTF16, v | GRX_OPT_UTF16}) {
+    for (const auto & [open, close] : kinds) {
+      check(open + close,
+          compile_cost(nested(open, 1, "[a-z]", close), options),
+          compile_cost(nested(open, kLevels, "[a-z]", close), options));
+    }
+  }
+  // Classes nest only in the UnicodeSets grammar, strings and all.
+  for (const char * core : {"\\p{L}", "\\p{RGI_Emoji_Flag_Sequence}", "a-z"}) {
+    check(std::string("[") + core,
+        compile_cost(nested("[", 1, core, "]"), v | GRX_OPT_UTF16),
+        compile_cost(nested("[", kLevels, core, "]"), v | GRX_OPT_UTF16));
+    check(std::string("[a&&[") + core,
+        compile_cost(nested("[a&&", 1, "[" + std::string(core) + "]", "]"),
+            v | GRX_OPT_UTF16),
+        compile_cost(
+            nested("[a&&", kLevels, "[" + std::string(core) + "]", "]"),
+            v | GRX_OPT_UTF16));
+  }
+}
+
+} // namespace

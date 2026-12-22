@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../ir/lower_internal.h"
 #include "../exec/units_internal.h"
@@ -66,6 +67,9 @@ static GRX_Result copy_capture_names(GRX_Regex * regex, const GRX_IR * ir) {
   }
 
   for (size_t i = 0; i < ir->nodes.count; i++) {
+    if (grx_work(ir->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_IRNode * node = grx_ir_node(ir, (uint32_t)i);
     if (!node || node->kind != GRX_IR_CAPTURE || node->b == GRX_INDEX_NONE) {
       continue;
@@ -83,8 +87,12 @@ static GRX_Result copy_capture_names(GRX_Regex * regex, const GRX_IR * ir) {
     if (!copy) {
       return GRX_ERR_OOM;
     }
-    memcpy(copy, name, length + 1);
     regex->capture_names[node->a - 1] = copy;
+    GRX_Result result
+        = grx_work_copy(ir->work, copy, name, length + 1, 1, GRX_WORK_COPY);
+    if (result != GRX_OK) {
+      return result;
+    }
   }
 
   return GRX_OK;
@@ -164,6 +172,7 @@ GRX_Result grx_compile_program(const GRX_Pattern * pattern,
   regex->limits = pattern->limits;
   grx_program_init(&regex->program, allocator, limits);
   grx_facts_init(&regex->facts);
+  grx_program_charge(&regex->program, pattern->work);
 
   result = grx_analyze_ir(ir, &regex->facts);
   if (result == GRX_OK && limits->max_lookbehind_length
@@ -223,7 +232,8 @@ GRX_Result grx_compile_program(const GRX_Pattern * pattern,
     // One engine runs it, and that one has a prefilter of its own: every one
     // below is about bytes of UTF-8.
     result = grx_units_build(
-        regex, (regex->options & GRX_OPT_ANCHORED) != 0, &regex->units);
+        regex, (regex->options & GRX_OPT_ANCHORED) != 0, pattern->work,
+        &regex->units);
     if (result != GRX_OK) {
       result = grx_error_set(out_error, result,
           result == GRX_ERR_LIMIT             ? GRX_DIAG_LIMIT_PROGRAM_SIZE
@@ -278,6 +288,8 @@ GRX_Result grx_compile_program(const GRX_Pattern * pattern,
     grx_regex_free(regex);
     return result;
   }
+  // The regex outlives the compile that counted.
+  grx_program_charge(&regex->program, NULL);
 
   *out_regex = regex;
   return GRX_OK;
@@ -348,11 +360,26 @@ GRX_Result grx_regex_compile_text(const GRX_TextView * pattern,
     GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Regex ** out_regex) {
+  return grx_regex_compile_polled(pattern, syntax, options, dialect, limits,
+      allocator, NULL, NULL, out_error, out_regex);
+}
+
+GRX_Result grx_regex_compile_polled(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    const GRX_CompilePoll * poll, uint64_t * out_work, GRX_Error * out_error,
+    GRX_Regex ** out_regex) {
+  if (out_work) {
+    *out_work = 0;
+  }
   if (!out_regex) {
     return GRX_ERR_INVALID;
   }
   *out_regex = NULL;
   grx_error_clear(out_error);
+  if (!pattern) {
+    return GRX_ERR_INVALID;
+  }
 
   GRX_Limits defaults;
   if (!limits) {
@@ -363,17 +390,26 @@ GRX_Result grx_regex_compile_text(const GRX_TextView * pattern,
     allocator = grx_allocator_default();
   }
 
+  GRX_Work count;
+  GRX_Work * work = grx_work_begin(&count, poll, out_work);
   GRX_Pattern * parsed = NULL;
-  GRX_Result result = grx_pattern_parse_text(pattern, syntax, options, dialect,
-      limits, allocator, out_error, &parsed);
-  if (result != GRX_OK) {
-    if (result == GRX_ERR_OOM && (!out_error || out_error->diag == GRX_DIAG_NONE))
-      grx_error_set(out_error, result, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
-    return result;
+  GRX_Result result = grx_parse_source(pattern, syntax, options, dialect,
+      limits, allocator, work, out_error, &parsed);
+  if (result == GRX_OK) {
+    result
+        = grx_compile_program(parsed, limits, allocator, out_error, out_regex);
   }
-
-  result = grx_compile_program(parsed, limits, allocator, out_error, out_regex);
   grx_pattern_free(parsed);
+  if (out_work) {
+    *out_work = count.total;
+  }
+  if (grx_work_stopped(work)) {
+    // Whatever the phase it was in made of it, a result included.
+    grx_regex_free(*out_regex);
+    *out_regex = NULL;
+    return grx_error_set(
+        out_error, GRX_ERR_LIMIT, GRX_DIAG_COMPILE_STOPPED, GRX_NPOS, 0);
+  }
   if (result == GRX_ERR_OOM && (!out_error || out_error->diag == GRX_DIAG_NONE))
     grx_error_set(out_error, result, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
   return result;

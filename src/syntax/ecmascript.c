@@ -58,6 +58,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../parse/parse_internal.h"
 #include "../unicode/unicode_internal.h"
@@ -254,6 +255,7 @@ static int read_unicode_escape_with(
       return 0;
     }
     while (is_hex(byte_at(parser, scan))) {
+      grx_work(parser->work, 1);
       value = (value << 4) | hex_value(byte_at(parser, scan));
       if (value > GRX_CODEPOINT_MAX) {
         parser->position = start;
@@ -364,6 +366,9 @@ static GRX_Result read_group_name(GRX_Parser * parser, char terminator,
   int first = 1;
 
   for (;;) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     if (grx_parse_at_end(parser)) {
       return grx_parse_fail(
           parser, GRX_DIAG_UNTERMINATED_NAME, start, parser->position - start);
@@ -482,6 +487,9 @@ static GRX_Result read_property(GRX_Parser * parser, int negated,
 
   size_t name_start = parser->position;
   while (!grx_parse_at_end(parser) && byte_at(parser, 0) != '}') {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     parser->position++;
   }
   if (grx_parse_at_end(parser)) {
@@ -755,6 +763,9 @@ static GRX_Result es_atom_escape(GRX_Parser * parser, uint32_t * out_node) {
     size_t digits = 0;
     uint64_t value = 0;
     while (is_decimal(byte_at(parser, digits)) && value < 0xFFFFFFFFu) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       value = value * 10 + (uint64_t)(byte_at(parser, digits) - '0');
       digits++;
     }
@@ -1033,6 +1044,9 @@ static GRX_Result class_string_disjunction(
   int strings = 0;
 
   for (;;) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     uint32_t index = GRX_INDEX_NONE;
     result = grx_pattern_string_begin(parser->pattern, &index);
     if (result != GRX_OK) {
@@ -1046,6 +1060,9 @@ static GRX_Result class_string_disjunction(
     size_t length = 0;
     while (!grx_parse_at_end(parser) && byte_at(parser, 0) != '|'
         && byte_at(parser, 0) != '}') {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       // The members are `ClassSetCharacter`s, which are not the characters
       // of a `u`-mode class: a bare syntax character (`[`, `]`, `{`, `(`,
       // `-` ...) and a reserved doubled punctuator must be escaped here, as
@@ -1174,6 +1191,9 @@ static GRX_Result string_property_atom(
     parser->position++;
     size_t name_start = parser->position;
     while (!grx_parse_at_end(parser) && byte_at(parser, 0) != '}') {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       parser->position++;
     }
     if (byte_at(parser, 0) == '}') {
@@ -1335,6 +1355,9 @@ static GRX_Result class_set_operator_list(GRX_Parser * parser, size_t start,
   int strings = first->may_contain_strings;
 
   while (at_operator(parser, operator_char)) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     parser->position += 2;
     // ClassIntersection is `ClassSetOperand && [lookahead != &]
     // ClassSetOperand`: a third ampersand is not an operand.
@@ -1435,6 +1458,9 @@ static GRX_Result class_set_contents(GRX_Parser * parser, size_t start,
 
       SetOperand operand = first;
       for (;;) {
+        if (grx_work(parser->work, 1) != GRX_OK) {
+          return GRX_ERR_LIMIT;
+        }
         // A range, when both ends are characters and a lone `-` separates
         // them. `--` was ruled out above and is ruled out again here,
         // because a union may not turn into a subtraction part-way.
@@ -1587,6 +1613,9 @@ static GRX_Result es_char_class(GRX_Parser * parser, uint32_t * out_node) {
   // `[]` is the empty class and `[^]` is everything: ECMAScript is the only
   // tier-1 dialect where a leading `]` closes rather than being a literal.
   while (!grx_parse_at_end(parser) && byte_at(parser, 0) != ']') {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     GRX_ClassItem low;
     result = read_class_atom(parser, &low);
     if (result != GRX_OK) {
@@ -1695,6 +1724,9 @@ static GRX_Result es_modifier(
   uint32_t set = 0;
   uint32_t clear = 0;
   while (es_modifier_letter(byte_at(parser, 0))) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     uint32_t bit = es_modifier_letter(byte_at(parser, 0));
     if (set & bit) {
       return grx_parse_fail(parser, GRX_DIAG_INVALID_GROUP_SYNTAX, start,
@@ -1705,6 +1737,9 @@ static GRX_Result es_modifier(
   }
   if (grx_parse_eat(parser, '-')) {
     while (es_modifier_letter(byte_at(parser, 0))) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       uint32_t bit = es_modifier_letter(byte_at(parser, 0));
       // The repeat is across both lists, not within one: a letter that is
       // being set may not also be cleared.
@@ -1982,6 +2017,9 @@ static int es_name_uses(
   int mine = es_group_named(pattern, node, name) ? 1 : 0;
   int children = 0;
   for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+    if (grx_work(pattern->work, 1) != GRX_OK) {
+      return -1;
+    }
     const GRX_Node * kid = grx_pattern_node(pattern, child);
     int theirs = es_name_uses(pattern, child, name);
     if (theirs < 0) {
@@ -2014,6 +2052,9 @@ static const GRX_Node * es_last_group_named(
     const GRX_Pattern * pattern, const char * name) {
   const GRX_Node * found = NULL;
   for (size_t i = 0; i < pattern->nodes.count; i++) {
+    if (grx_work(pattern->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_Node * node = grx_pattern_node(pattern, (uint32_t)i);
     if (node && es_group_named(pattern, node, name)) {
       found = node;
@@ -2034,6 +2075,9 @@ static GRX_Result es_validate(GRX_Parser * parser) {
   // name.
   for (size_t i = 0; !(parser->options & GRX_OPT_DUPLICATE_NAMES)
       && i < parser->pattern->nodes.count; i++) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_Node * node = grx_pattern_node(parser->pattern, (uint32_t)i);
     if (!node || node->kind != GRX_NODE_GROUP
         || !(node->flags & GRX_NODE_NAMED)) {
@@ -2049,6 +2093,9 @@ static GRX_Result es_validate(GRX_Parser * parser) {
     // name have two offsets and the comparison is on the text.
     int first = 1;
     for (size_t j = 0; j < i && first; j++) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       const GRX_Node * earlier
           = grx_pattern_node(parser->pattern, (uint32_t)j);
       first = !(earlier && es_group_named(parser->pattern, earlier, name));
@@ -2065,6 +2112,9 @@ static GRX_Result es_validate(GRX_Parser * parser) {
   }
 
   for (size_t i = 0; i < parser->pattern->nodes.count; i++) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_Node * node = grx_pattern_node(parser->pattern, (uint32_t)i);
     if (!node || node->kind != GRX_NODE_BACKREF
         || !(node->flags & GRX_NODE_NAMED)) {
@@ -2079,6 +2129,9 @@ static GRX_Result es_validate(GRX_Parser * parser) {
 
     int found = 0;
     for (size_t j = 0; j < parser->pattern->nodes.count && !found; j++) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       const GRX_Node * group = grx_pattern_node(parser->pattern, (uint32_t)j);
       if (!group || group->kind != GRX_NODE_GROUP
           || !(group->flags & GRX_NODE_NAMED)) {

@@ -378,6 +378,7 @@ typedef struct GRX_Node {
  */
 struct GRX_Pattern {
   const GRX_Allocator * allocator; ///< The allocator everything came from.
+  GRX_Work * work;                 ///< Charged while it is parsed, else NULL.
   GRX_Syntax syntax;               ///< Dialect the text was read in.
   uint32_t options;                ///< GRX_Option bits it was parsed with.
   uint32_t root;                   ///< Root node, or GRX_INDEX_NONE if empty.
@@ -436,6 +437,17 @@ struct GRX_Pattern {
 GRX_Result grx_pattern_create(const GRX_Allocator * allocator,
     GRX_Syntax syntax, uint32_t options, const GRX_Limits * limits,
     GRX_Pattern ** out_pattern);
+
+/**
+ * @brief Say what to charge for what is added to a pattern.
+ *
+ * A count lives as long as one compile and a pattern may live longer, so
+ * whoever set one takes it away again before the pattern leaves the library.
+ *
+ * @param pattern The pattern. Not NULL.
+ * @param work The count, or NULL to charge nothing.
+ */
+void grx_pattern_charge(GRX_Pattern * pattern, GRX_Work * work);
 
 /**
  * @brief Append a node of a kind, with no children and an empty payload.
@@ -596,6 +608,7 @@ typedef struct GRX_Parser {
   const struct GRX_Frontend * frontend; ///< How to read what a table cannot say.
   uint32_t options;                ///< GRX_Option bits in force.
   const GRX_Limits * limits;       ///< Caps to apply. Never NULL.
+  GRX_Work * work;                 ///< The compile's count, or NULL.
   GRX_Pattern * pattern;           ///< What is being built.
   GRX_Error * error;               ///< Where a failure is reported. May be NULL.
   size_t depth;                    ///< Nesting, against max_nesting_depth.
@@ -1309,13 +1322,14 @@ GRX_Result grx_parse_alternation(GRX_Parser * parser, uint32_t * out_node);
  * @param options GRX_Option bits.
  * @param limits Caps to apply. Never NULL here.
  * @param allocator Allocator to use. Never NULL here.
+ * @param work The compile's count, which the pattern keeps, or NULL.
  * @param out_error Receives the failure position and message. May be NULL.
  * @param out_pattern Receives the parsed pattern on success.
  * @return GRX_OK or a failure code.
  */
 GRX_Result grx_parse_pattern(const char * pattern, size_t length,
     GRX_Syntax syntax, uint32_t options, const GRX_Limits * limits,
-    const GRX_Allocator * allocator, GRX_Error * out_error,
+    const GRX_Allocator * allocator, GRX_Work * work, GRX_Error * out_error,
     GRX_Pattern ** out_pattern);
 
 /**
@@ -1331,6 +1345,7 @@ GRX_Result grx_parse_pattern(const char * pattern, size_t length,
  * @param dialect Edition and features, or NULL.
  * @param limits Caps to apply. Never NULL here.
  * @param allocator Allocator to use. Never NULL here.
+ * @param work The compile's count, which the pattern keeps, or NULL.
  * @param out_error Receives the failure position and message. May be NULL.
  * @param out_pattern Receives the parsed pattern on success.
  * @return GRX_OK or a failure code.
@@ -1338,7 +1353,7 @@ GRX_Result grx_parse_pattern(const char * pattern, size_t length,
 GRX_Result grx_parse_source(const GRX_TextView * source, GRX_Syntax syntax,
     uint32_t options, const GRX_DialectOptions * dialect,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
-    GRX_Error * out_error, GRX_Pattern ** out_pattern);
+    GRX_Work * work, GRX_Error * out_error, GRX_Pattern ** out_pattern);
 
 #ifdef __cplusplus
 }

@@ -1147,8 +1147,9 @@ about every scalar value.
 to be able to stop a match and go on with it. `make check-oracle-units`
 compares it with V8, JavaScriptCore and SpiderMonkey, and
 `tests/conformance/test_units.cpp` runs every ECMAScript vector through it.
-Not part of it, and not built: a linear tier for the regular subset, and a
-compile that can be polled ([ecmascript-audit.md](ecmascript-audit.md) ES-14).
+A compile that can be polled ([design.md](design.md) §3.8) came after it, for
+the same caller. Not part of either, and not built: a linear tier for the
+regular subset.
 
 ## 2. What "done" means for a dialect
 

@@ -35,6 +35,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "../core/semantics_internal.h"
 #include "../exec/units_internal.h"
 #include "compile_internal.h"
@@ -46,7 +47,7 @@
 #define MAX_INSTRUCTIONS ((uint32_t)1 << 30)
 
 /** Fill in one class's bitmap from its ranges. */
-static void build_class(
+static void build_class(GRX_Work * work,
     const GRX_ClassTable * table, uint32_t index, int negated,
     GRX_UnitClass * out) {
   size_t count = 0;
@@ -55,6 +56,7 @@ static void build_class(
   out->count = ranges ? (uint32_t)count : 0;
   out->negated = negated ? 1u : 0u;
   for (uint32_t i = 0; i < out->count && ranges[i].low < 0x100u; i++) {
+    grx_work(work, 1);
     uint32_t last = ranges[i].high < 0xFFu ? ranges[i].high : 0xFFu;
     for (uint32_t c = ranges[i].low; c <= last; c++) {
       GRX_UNIT_SET_ADD(out->low, c);
@@ -68,12 +70,13 @@ static void build_class(
 }
 
 /** The class entry an instruction names, building it on first use. */
-static uint32_t use_class(GRX_UnitProgram * units, unsigned char * built,
-    const GRX_ClassTable * table, uint32_t index, int negated) {
+static uint32_t use_class(GRX_Work * work, GRX_UnitProgram * units,
+    unsigned char * built, const GRX_ClassTable * table, uint32_t index,
+    int negated) {
   uint32_t entry = index * 2 + (negated ? 1u : 0u);
   if (!built[entry]) {
     built[entry] = 1;
-    build_class(table, index, negated, &units->classes[entry]);
+    build_class(work, table, index, negated, &units->classes[entry]);
   }
   return entry;
 }
@@ -85,8 +88,9 @@ static uint32_t use_class(GRX_UnitProgram * units, unsigned char * built,
  * instruction that ran without the flag that changes its meaning would be a
  * wrong answer rather than a missing feature.
  */
-static int translate(GRX_UnitProgram * units, unsigned char * built,
-    const GRX_Program * program, const GRX_Inst * inst, GRX_UnitInst * out) {
+static int translate(GRX_Work * work, GRX_UnitProgram * units,
+    unsigned char * built, const GRX_Program * program, const GRX_Inst * inst,
+    GRX_UnitInst * out) {
   int back = (inst->flags & GRX_INST_REVERSE) != 0;
   unsigned other = inst->flags & ~(unsigned)GRX_INST_REVERSE;
   size_t classes = grx_class_table_count(&program->classes);
@@ -106,7 +110,7 @@ static int translate(GRX_UnitProgram * units, unsigned char * built,
         return 0;
       }
       out->op = back ? GRX_UOP_CLASS_BACK : GRX_UOP_CLASS;
-      out->x = use_class(units, built, &program->classes, inst->x,
+      out->x = use_class(work, units, built, &program->classes, inst->x,
           inst->op == GRX_OP_ANY);
       return 1;
 
@@ -169,7 +173,7 @@ static int translate(GRX_UnitProgram * units, unsigned char * built,
       if (inst->x >= classes) {
         return 0;
       }
-      out->x = use_class(units, built, &program->classes, inst->x, 0);
+      out->x = use_class(work, units, built, &program->classes, inst->x, 0);
       return 1;
     }
 
@@ -204,18 +208,22 @@ static int consumes(const GRX_UnitInst * inst) {
       || inst->op == GRX_UOP_ANY;
 }
 
+/** Whether a character is one unit wherever it is, and never half a pair. */
+static int single_unit(uint32_t character) {
+  return character < 0xD800u || (character > 0xDFFFu && character < 0x10000u);
+}
+
 /** The one character that must stand where `pc` is reached, if there is one. */
-static uint32_t required_character(const GRX_UnitProgram * units, uint32_t pc) {
+static uint32_t required_character(
+    GRX_Work * work, const GRX_UnitProgram * units, uint32_t pc) {
   // A jump can only be followed forwards here, so the walk ends.
-  while (pc < units->count) {
+  while (pc < units->count && grx_work(work, 1) == GRX_OK) {
     const GRX_UnitInst * inst = &units->insts[pc];
     switch (inst->op) {
       case GRX_UOP_CHAR:
         // One unit only, and never half of a pair: the engine compares the
         // unit at a position and not the character there.
-        return inst->x < 0xD800u || (inst->x > 0xDFFFu && inst->x < 0x10000u)
-            ? inst->x
-            : GRX_INDEX_NONE;
+        return single_unit(inst->x) ? inst->x : GRX_INDEX_NONE;
       case GRX_UOP_SET:
       case GRX_UOP_CLEAR:
         pc++;
@@ -234,15 +242,16 @@ static uint32_t required_character(const GRX_UnitProgram * units, uint32_t pc) {
 }
 
 /** Make one instruction of each greedy loop over a single character. */
-static void find_loops(GRX_UnitProgram * units) {
-  for (uint32_t pc = 0; pc + 2 < units->count; pc++) {
+static void find_loops(GRX_Work * work, GRX_UnitProgram * units) {
+  for (uint32_t pc = 0;
+      pc + 2 < units->count && grx_work(work, 1) == GRX_OK; pc++) {
     GRX_UnitInst * split = &units->insts[pc];
     const GRX_UnitInst * back = &units->insts[pc + 2];
     if (split->op == GRX_UOP_SPLIT && split->x == pc + 1
         && consumes(&units->insts[pc + 1]) && back->op == GRX_UOP_JMP
         && back->x == pc) {
       split->op = GRX_UOP_LOOP;
-      split->next = required_character(units, split->y);
+      split->next = required_character(work, units, split->y);
     }
   }
 }
@@ -277,12 +286,12 @@ static void start_with(GRX_UnitProgram * units, uint32_t low, uint32_t high) {
  * assertion is stepped over as though it held, which only adds to the set. A
  * path that reaches the end, or a backreference, can begin with anything.
  */
-static void find_start(
-    GRX_UnitProgram * units, unsigned char * seen, uint32_t * pending) {
+static void find_start(GRX_Work * work, GRX_UnitProgram * units,
+    unsigned char * seen, uint32_t * pending) {
   uint32_t waiting = 0;
   pending[waiting++] = 0;
   seen[0] = 1;
-  while (waiting) {
+  while (waiting && grx_work(work, 1) == GRX_OK) {
     uint32_t pc = pending[--waiting];
     const GRX_UnitInst * inst = &units->insts[pc];
     uint32_t next[2] = {pc + 1, GRX_INDEX_NONE};
@@ -294,6 +303,7 @@ static void find_start(
         const GRX_UnitClass * cls = &units->classes[inst->x];
         uint32_t from = 0;
         for (uint32_t i = 0; i < cls->count; i++) {
+          grx_work(work, 2);
           const GRX_CharRange * range = &cls->ranges[i];
           if (!cls->negated) {
             start_with(units, range->low, range->high);
@@ -355,8 +365,51 @@ static void find_start(
   }
 }
 
+/**
+ * Find a unit that every match consumes.
+ *
+ * Every path from the first instruction to the last goes through an
+ * instruction that no jump from before it lands beyond. The body of an
+ * assertion is jumped over by the assertion, so nothing in one counts, and
+ * neither does a character that a class or a choice could stand in for.
+ *
+ * The last such unit is taken, because the search for where to begin already
+ * looks for the first; and never the one that search is looking for.
+ */
+static void find_required(GRX_Work * work, GRX_UnitProgram * units) {
+  uint32_t furthest = 0;
+  for (uint32_t pc = 0; pc < units->count && grx_work(work, 1) == GRX_OK;
+      pc++) {
+    const GRX_UnitInst * inst = &units->insts[pc];
+    uint32_t target = 0;
+    switch (inst->op) {
+      case GRX_UOP_CHAR:
+        if (furthest <= pc && single_unit(inst->x)
+            && inst->x != units->start_single) {
+          units->required = inst->x;
+        }
+        break;
+      case GRX_UOP_SPLIT:
+      case GRX_UOP_LOOP:
+        target = inst->x > inst->y ? inst->x : inst->y;
+        break;
+      case GRX_UOP_JMP:
+        target = inst->x;
+        break;
+      case GRX_UOP_LOOK:
+      case GRX_UOP_LOOK_NOT:
+        target = inst->y;
+        break;
+      default:
+        break;
+    }
+    furthest = target > furthest ? target : furthest;
+  }
+}
+
 GRX_Result grx_units_build(
-    const GRX_Regex * regex, int anchored, GRX_UnitProgram ** out_units) {
+    const GRX_Regex * regex, int anchored, GRX_Work * work,
+    GRX_UnitProgram ** out_units) {
   *out_units = NULL;
   const GRX_Program * program = &regex->program;
   const GRX_Allocator * allocator = regex->allocator;
@@ -382,6 +435,7 @@ GRX_Result grx_units_build(
   units->anchored = anchored || regex->facts.anchored_start;
   units->min_length = regex->facts.min_length;
   units->start_single = GRX_INDEX_NONE;
+  units->required = GRX_INDEX_NONE;
   units->insts = gcu_allocator_calloc(allocator, count, sizeof(GRX_UnitInst));
   units->classes = gcu_allocator_calloc(
       allocator, classes ? classes * 2 : 1, sizeof(GRX_UnitClass));
@@ -396,15 +450,18 @@ GRX_Result grx_units_build(
     result = GRX_ERR_OOM;
   }
   for (uint32_t pc = 0; pc < units->count && result == GRX_OK; pc++) {
-    if (!translate(units, seen, program, grx_program_at(program, pc),
+    result = grx_work(work, 2);
+    if (result == GRX_OK
+        && !translate(work, units, seen, program, grx_program_at(program, pc),
             &units->insts[pc])) {
       result = GRX_ERR_UNSUPPORTED;
     }
   }
   if (result == GRX_OK) {
-    find_loops(units);
+    find_loops(work, units);
     memset(seen, 0, flags);
-    find_start(units, seen, pending);
+    find_start(work, units, seen, pending);
+    find_required(work, units);
   }
 
   gcu_allocator_free(allocator, pending);

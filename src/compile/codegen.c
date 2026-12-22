@@ -53,6 +53,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../ir/lower_internal.h"
 #include "compile_internal.h"
@@ -426,6 +427,7 @@ static GRX_Result emit(Codegen * codegen, GRX_Opcode op, uint8_t mode,
       (node && node->scope && (node->flags & GRX_IR_SCALAR_LITERAL))) {
     while (
         codegen->program->scalar_scopes.count < codegen->program->insts.count) {
+      grx_work(codegen->ir->work, 1);
       uint32_t scope = codegen->program->scalar_scopes.count + 1 ==
                   codegen->program->insts.count &&
               node
@@ -482,6 +484,7 @@ static GRX_Result capture_span(Codegen * codegen, uint32_t node_index,
   GRX_Result result = grx_arena_append(&codegen->walk, &node_index, NULL);
 
   while (result == GRX_OK && codegen->walk.count > base) {
+    grx_work(codegen->ir->work, 1);
     const uint32_t * top
         = GRX_ARENA_AT(const uint32_t, &codegen->walk, codegen->walk.count - 1);
     if (!top) {
@@ -506,6 +509,7 @@ static GRX_Result capture_span(Codegen * codegen, uint32_t node_index,
     }
 
     for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+      grx_work(codegen->ir->work, 1);
       const GRX_IRNode * child_node = grx_ir_node(codegen->ir, child);
       if (!child_node) {
         break;
@@ -585,6 +589,7 @@ static GRX_Result emit_capture_reset_late(
   }
 
   for (uint32_t group = low; group < high; group++) {
+    grx_work(codegen->ir->work, 1);
     GRX_Result result
         = emit(codegen, GRX_OP_RESET_STALE, 0, reg, group * 2, node, NULL);
     if (result != GRX_OK) {
@@ -709,6 +714,9 @@ static GRX_Result gen_concat_step(Codegen * codegen, GenFrame * frame,
     case 10: {
       uint32_t count = 0;
       for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+        if (grx_work(codegen->ir->work, 1) != GRX_OK) {
+          return GRX_ERR_LIMIT;
+        }
         const GRX_IRNode * child_node = grx_ir_node(codegen->ir, child);
         if (!child_node) {
           return fail(codegen, GRX_DIAG_INTERNAL, node);
@@ -730,6 +738,9 @@ static GRX_Result gen_concat_step(Codegen * codegen, GenFrame * frame,
       }
       uint32_t child = node->first_child;
       for (uint32_t step = 1; step < i; step++) {
+        if (grx_work(codegen->ir->work, 1) != GRX_OK) {
+          return GRX_ERR_LIMIT;
+        }
         const GRX_IRNode * child_node = grx_ir_node(codegen->ir, child);
         if (!child_node) {
           return fail(codegen, GRX_DIAG_INTERNAL, node);
@@ -848,6 +859,9 @@ static GRX_Result gen_alternate_step(Codegen * codegen, GenFrame * frame,
       }
       frame->u.alternate.nullable = 0;
       for (uint32_t branch = node->first_child; branch != GRX_INDEX_NONE;) {
+        if (grx_work(codegen->ir->work, 1) != GRX_OK) {
+          break;
+        }
         if (can_match_empty(codegen, branch)) {
           frame->u.alternate.nullable = 1;
           break;
@@ -972,9 +986,13 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
   grx_arena_init(&block, allocator, sizeof(uint32_t), 0, GRX_DIAG_NONE);
   grx_arena_init(&first_edge, allocator, sizeof(uint32_t), 0, GRX_DIAG_NONE);
   grx_arena_init(&fixups, allocator, sizeof(uint32_t), 0, GRX_DIAG_NONE);
+  block.work = codegen->ir->work;
+  first_edge.work = codegen->ir->work;
+  fixups.work = codegen->ir->work;
 
   GRX_Result result = GRX_OK;
   for (size_t i = 0; i < states && result == GRX_OK; i++) {
+    grx_work(codegen->ir->work, 1);
     uint32_t none = GRX_INDEX_NONE;
     uint32_t end = (uint32_t)edge_count;
     result = grx_arena_append(&block, &none, NULL);
@@ -986,6 +1004,7 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
   // The edges arrive ordered by the position they leave, so one pass fills
   // the index and a later lookup is a walk from it rather than a search.
   for (size_t i = edge_count; i > 0 && result == GRX_OK; i--) {
+    grx_work(codegen->ir->work, 1);
     GRX_IRFoldEdge edge;
     if (!grx_ir_fold_run_edge(codegen->ir, node->a, i - 1, &edge)
         || edge.from >= states) {
@@ -998,6 +1017,7 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
 
   int reverse = reversed(codegen, node);
   for (size_t step = 0; step < node->b && result == GRX_OK; step++) {
+    grx_work(codegen->ir->work, 1);
     // Forwards the walk leaves position `step`; backwards it arrives at
     // position `b - step`, and the edges it may take are the ones that end
     // there.
@@ -1012,6 +1032,7 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
     if (!reverse) {
       const uint32_t * from = GRX_ARENA_AT(const uint32_t, &first_edge, at);
       for (size_t i = *from; i < edge_count && count < GRX_FULL_FOLD_MAX; i++) {
+        grx_work(codegen->ir->work, 1);
         GRX_IRFoldEdge edge;
         if (!grx_ir_fold_run_edge(codegen->ir, node->a, i, &edge)
             || edge.from != at) {
@@ -1022,9 +1043,11 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
     }
     else {
       for (size_t span = 1; span <= GRX_FULL_FOLD_MAX && span <= at; span++) {
+        grx_work(codegen->ir->work, 1);
         const uint32_t * from
             = GRX_ARENA_AT(const uint32_t, &first_edge, at - span);
         for (size_t i = *from; i < edge_count; i++) {
+          grx_work(codegen->ir->work, 1);
           GRX_IRFoldEdge edge;
           if (!grx_ir_fold_run_edge(codegen->ir, node->a, i, &edge)
               || edge.from != at - span) {
@@ -1042,6 +1065,7 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
     }
 
     for (size_t i = 0; i < count && result == GRX_OK; i++) {
+      grx_work(codegen->ir->work, 1);
       GRX_IRFoldEdge edge;
       if (!grx_ir_fold_run_edge(codegen->ir, node->a, taken[i], &edge)) {
         result = GRX_ERR_INTERNAL;
@@ -1088,6 +1112,7 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
     *done = here(codegen);
 
     for (size_t i = 0; i + 1 < fixups.count; i += 2) {
+      grx_work(codegen->ir->work, 1);
       const uint32_t * jump = GRX_ARENA_AT(const uint32_t, &fixups, i);
       const uint32_t * target = GRX_ARENA_AT(const uint32_t, &fixups, i + 1);
       const uint32_t * to = GRX_ARENA_AT(const uint32_t, &block, *target);
@@ -1175,6 +1200,7 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
             (node->flags & GRX_IR_REPEAT_BRACE_FORM) ? 1u : 0u};
         uint32_t span = (uint32_t)codegen->program->look_spans.count;
         for (size_t i = 0; i < 4; ++i) {
+          grx_work(codegen->ir->work, 1);
           GRX_Result result = grx_arena_append(
               &codegen->program->look_spans, &metadata[i], NULL);
           if (result != GRX_OK) {
@@ -1911,6 +1937,7 @@ static GRX_Result gen_look_step(Codegen * codegen, GenFrame * frame,
         return result;
       }
       for (size_t depth = codegen->frames.count - 1; depth > 0; depth--) {
+        grx_work(codegen->ir->work, 1);
         const GenFrame * parent =
             GRX_ARENA_AT(const GenFrame, &codegen->frames, depth - 1);
         const GRX_IRNode * enclosing = grx_ir_node(codegen->ir, parent->node);
@@ -1977,6 +2004,7 @@ static GRX_Result gen_look_step(Codegen * codegen, GenFrame * frame,
             int wrapped = enclosing->min == 1 && enclosing->max == 1;
             int loop = enclosing->max == GRX_REPEAT_INF;
             for (size_t owner_depth = depth; owner_depth > 0; owner_depth--) {
+              grx_work(codegen->ir->work, 1);
               const GenFrame * owner_frame = GRX_ARENA_AT(
                   const GenFrame, &codegen->frames, owner_depth - 1);
               const GRX_IRNode * owner =
@@ -2196,6 +2224,7 @@ static GRX_Result copy_group_list(Codegen * codegen, const GRX_IRNode * node,
     return fail(codegen, GRX_DIAG_OUT_OF_MEMORY, node);
   }
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     uint32_t group = groups[i];
     if (grx_arena_append(&codegen->program->scan_lists, &group, NULL)
         != GRX_OK) {
@@ -2234,6 +2263,7 @@ static GRX_Result gen_callout(Codegen * codegen, const GRX_IRNode * node) {
     }
     record.string = (uint32_t)codegen->program->callout_strings.count;
     for (size_t i = 0; i < record.string_length; i++) {
+      grx_work(codegen->ir->work, 1);
       if (grx_arena_append(&codegen->program->callout_strings, &text[i], NULL)
           != GRX_OK) {
         return fail(codegen, GRX_DIAG_OUT_OF_MEMORY, node);
@@ -2595,6 +2625,7 @@ static GRX_Result gen(Codegen * codegen, uint32_t node_index) {
   GRX_Result result = gen_push(codegen, node_index);
 
   while (result == GRX_OK && codegen->frames.count > base) {
+    grx_work(codegen->ir->work, 1);
     GenFrame * frame
         = GRX_ARENA_AT(GenFrame, &codegen->frames, codegen->frames.count - 1);
     if (!frame) {
@@ -2655,6 +2686,9 @@ static GRX_Result copy_classes(
     Codegen * codegen, const GRX_ClassTable * source) {
   size_t count = grx_class_table_count(source);
   for (size_t i = 0; i < count; i++) {
+    if (grx_work(codegen->ir->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     size_t ranges = 0;
     const GRX_CharRange * first
         = grx_class_table_get(source, (uint32_t)i, &ranges);
@@ -2699,6 +2733,7 @@ static uint32_t call_target(
   }
 
   for (size_t i = 0; i < ir->nodes.count; i++) {
+    grx_work(ir->work, 1);
     const GRX_IRNode * node = grx_ir_node(ir, (uint32_t)i);
     if (node && node->kind == GRX_IR_CAPTURE && node->a == group
         && (definition == GRX_INDEX_NONE || node->offset == definition)) {
@@ -2718,6 +2753,7 @@ static uint32_t call_target(
  */
 static GRX_Result gen_subroutines(Codegen * codegen) {
   for (size_t next = 0; next < codegen->fixups.count;) {
+    grx_work(codegen->ir->work, 1);
     const Fixup * fixup = GRX_ARENA_AT(Fixup, &codegen->fixups, next);
     if (!fixup) {
       return fail(codegen, GRX_DIAG_INTERNAL, NULL);
@@ -2728,6 +2764,7 @@ static GRX_Result gen_subroutines(Codegen * codegen) {
 
     size_t known = codegen->called_count;
     for (size_t i = 0; i < codegen->called_count; i++) {
+      grx_work(codegen->ir->work, 1);
       if (codegen->called[i] == group
           && codegen->called_definition[i] == definition
           && codegen->called_reverse[i] == fixup->reverse) {
@@ -2821,6 +2858,7 @@ static int epsilon_atomic(Codegen * codegen, uint32_t start, uint32_t * queue,
     visited[start] = 1;
   }
   while (read < write) {
+    grx_work(codegen->ir->work, 1);
     uint32_t pc = queue[read++];
     const GRX_Inst * inst = grx_program_at(codegen->program, pc);
     if (inst->op == GRX_OP_ATOMIC_BEGIN) {
@@ -2841,6 +2879,7 @@ static int epsilon_atomic(Codegen * codegen, uint32_t start, uint32_t * queue,
       targets[0] = inst->y;
     }
     for (size_t i = 0; i < 2; i++) {
+      grx_work(codegen->ir->work, 1);
       if (targets[i] < count && !visited[targets[i]]) {
         visited[targets[i]] = 1;
         queue[write++] = targets[i];
@@ -2891,6 +2930,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
     return fail(codegen, GRX_DIAG_OUT_OF_MEMORY, NULL);
   }
   for (size_t i = 0; i < count * 4; i++) {
+    grx_work(codegen->ir->work, 1);
     cost[i] = 0;
   }
   unsigned char * base = cost;
@@ -2920,10 +2960,12 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
     return fail(codegen, GRX_DIAG_OUT_OF_MEMORY, NULL);
   }
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     heads[i] = GRX_INDEX_NONE;
   }
   uint32_t edge_count = 0;
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     const GRX_Inst * inst = grx_program_at(codegen->program, (uint32_t)i);
     uint32_t targets[2] = {(uint32_t)(i + 1), GRX_INDEX_NONE};
     if (inst->op == GRX_OP_JMP || inst->op == GRX_OP_SPLIT) {
@@ -2934,6 +2976,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
       targets[0] = inst->y;
     }
     for (size_t j = 0; j < 2; j++) {
+      grx_work(codegen->ir->work, 1);
       if (targets[j] < count) {
         edges[edge_count] = (Dependency){(uint32_t)i, heads[targets[j]]};
         heads[targets[j]] = edge_count++;
@@ -2941,8 +2984,10 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
     }
   }
   for (size_t pass = 0; pass < 4; pass++) {
+    grx_work(codegen->ir->work, 1);
     cost = base + pass * count;
     for (size_t i = 0; i < count; i++) {
+      grx_work(codegen->ir->work, 1);
       queue[i] = (uint32_t)(count - i - 1);
       queued[i] = 1;
     }
@@ -2950,6 +2995,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
     size_t write = 0;
     size_t pending = count;
     while (pending) {
+      grx_work(codegen->ir->work, 1);
       size_t i = queue[read];
       read = (read + 1) % count;
       pending--;
@@ -3035,6 +3081,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
         cost[i] = value;
         for (uint32_t edge = heads[i]; edge != GRX_INDEX_NONE;
             edge = edges[edge].next) {
+          grx_work(codegen->ir->work, 1);
           uint32_t source = edges[edge].source;
           if (!queued[source]) {
             queued[source] = 1;
@@ -3049,12 +3096,14 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
   // An immediate accepting exit and a reference transition complete directly.
   // Other continuations reserve the atomic result's accepting frontier.
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     GRX_Inst * atomic = grx_program_at(codegen->program, (uint32_t)i);
     if (atomic->op != GRX_OP_ATOMIC_BEGIN) {
       continue;
     }
     codegen->program->flags |= GRX_PROGRAM_ATOMIC_FRONTIER;
     for (size_t body = i + 1; body < atomic->x; body++) {
+      grx_work(codegen->ir->work, 1);
       const GRX_Inst * part = grx_program_at(codegen->program, (uint32_t)body);
       if (part->op == GRX_OP_BACKREF) {
         atomic->policy |= GRX_POLICY_ATOMIC_READS_CAPTURES;
@@ -3070,6 +3119,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
     size_t next = (size_t)atomic->x + 1;
     int explicit_end_frontier = 0;
     while (next < count) {
+      grx_work(codegen->ir->work, 1);
       const GRX_Inst * tail = grx_program_at(codegen->program, (uint32_t)next);
       if (tail->op == GRX_OP_JMP && tail->x != next + 1 && tail->x > next) {
         next = tail->x;
@@ -3119,6 +3169,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
   }
   uint32_t references = 0;
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     heads[i] = references;
     if (grx_program_at(codegen->program, (uint32_t)i)->op == GRX_OP_BACKREF) {
       references++;
@@ -3129,6 +3180,7 @@ static GRX_Result resolve_look_context(Codegen * codegen) {
   gcu_allocator_free(allocator, queued);
   cost = base;
   for (size_t i = 0; i < count; i++) {
+    grx_work(codegen->ir->work, 1);
     GRX_Inst * inst = grx_program_at(codegen->program, (uint32_t)i);
     if (inst->op != GRX_OP_LOOK || inst->y >= count || i + 1 >= count) {
       continue;
@@ -3298,6 +3350,9 @@ GRX_Result grx_codegen_program(const GRX_IR * ir, const GRX_Limits * limits,
   int captures_are_read = 0;
   int has_backref = 0;
   for (size_t i = 0; i < ir->nodes.count; i++) {
+    if (grx_work(ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_IRNode * node = grx_ir_node(ir, (uint32_t)i);
     if (!node) {
       continue;
@@ -3339,13 +3394,20 @@ GRX_Result grx_codegen_program(const GRX_IR * ir, const GRX_Limits * limits,
       sizeof(GenFrame), 0, GRX_DIAG_NONE);
   grx_arena_init(&codegen.walk, out_program->insts.allocator,
       sizeof(uint32_t), 0, GRX_DIAG_NONE);
+  codegen.fixups.work = ir->work;
+  codegen.frames.work = ir->work;
+  codegen.walk.work = ir->work;
   // One slot per node, filled with "unknown". A failure to allocate leaves the
   // arena short and can_match_empty() simply asks every time, which is what it
   // did before this existed.
   grx_arena_init(&codegen.node_empty, out_program->insts.allocator,
       sizeof(unsigned char), 0, GRX_DIAG_NONE);
+  codegen.node_empty.work = ir->work;
   if (grx_arena_reserve(&codegen.node_empty, ir->nodes.count) == GRX_OK) {
     for (size_t i = 0; i < ir->nodes.count; i++) {
+      if (grx_work(ir->work, 1) != GRX_OK) {
+        break;
+      }
       if (grx_arena_append(&codegen.node_empty, NULL, NULL) != GRX_OK) {
         break;
       }
@@ -3356,8 +3418,12 @@ GRX_Result grx_codegen_program(const GRX_IR * ir, const GRX_Limits * limits,
   codegen.memo = grx_ir_memo_create(ir);
   grx_arena_init(&codegen.node_span, out_program->insts.allocator,
       sizeof(SpanMemo), 0, GRX_DIAG_NONE);
+  codegen.node_span.work = ir->work;
   if (grx_arena_reserve(&codegen.node_span, ir->nodes.count) == GRX_OK) {
     for (size_t i = 0; i < ir->nodes.count; i++) {
+      if (grx_work(ir->work, 1) != GRX_OK) {
+        break;
+      }
       if (grx_arena_append(&codegen.node_span, NULL, NULL) != GRX_OK) {
         break;
       }
@@ -3446,6 +3512,9 @@ GRX_Result grx_codegen_program(const GRX_IR * ir, const GRX_Limits * limits,
   out_program->candidate_literal_length = ir->candidate_literal_length;
   out_program->candidate_options = ir->candidate_options;
   for (size_t i = 0; i < ir->candidate_literal_length; i++) {
+    if (grx_work(ir->work, 1) != GRX_OK) {
+      break;
+    }
     const char * byte =
         GRX_ARENA_AT(const char, &ir->names, ir->candidate_literal + i);
     result = grx_arena_append(&out_program->callout_strings, byte, NULL);

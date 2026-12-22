@@ -99,10 +99,27 @@ static GRX_Result reserve(
     cls->allocator = allocator;
   }
 
-  GRX_CharRange * grown = gcu_allocator_realloc(
-      allocator, cls->ranges, capacity * sizeof(GRX_CharRange));
-  if (!grown) {
-    return GRX_ERR_OOM;
+  GRX_CharRange * grown;
+  if (cls->work && cls->count) {
+    // As an arena grows, and for the same reason.
+    grown = gcu_allocator_malloc(allocator, capacity * sizeof(GRX_CharRange));
+    if (!grown) {
+      return GRX_ERR_OOM;
+    }
+    GRX_Result result = grx_work_copy(cls->work, grown, cls->ranges,
+        cls->count, sizeof(GRX_CharRange), GRX_WORK_COPY);
+    if (result != GRX_OK) {
+      gcu_allocator_free(allocator, grown);
+      return result;
+    }
+    gcu_allocator_free(allocator, cls->ranges);
+  }
+  else {
+    grown = gcu_allocator_realloc(
+        allocator, cls->ranges, capacity * sizeof(GRX_CharRange));
+    if (!grown) {
+      return GRX_ERR_OOM;
+    }
   }
 
   cls->ranges = grown;
@@ -170,7 +187,7 @@ static GRX_Result sweep(GRX_CharClass * cls, const GRX_CharClass * other,
   }
 
   GRX_CharClass result;
-  grx_charclass_init(&result, cls->allocator);
+  grx_charclass_init(&result, cls->allocator, cls->work);
 
   size_t left_index = 0;
   size_t right_index = 0;
@@ -178,6 +195,10 @@ static GRX_Result sweep(GRX_CharClass * cls, const GRX_CharClass * other,
   GRX_Result status = GRX_OK;
 
   for (;;) {
+    status = grx_work(cls->work, 1);
+    if (status != GRX_OK) {
+      break;
+    }
     while (left_index < cls->count
         && cls->ranges[left_index].high < position) {
       left_index++;
@@ -234,16 +255,32 @@ static GRX_Result sweep(GRX_CharClass * cls, const GRX_CharClass * other,
   return GRX_OK;
 }
 
-void grx_charclass_init(GRX_CharClass * cls, const GRX_Allocator * allocator) {
+void grx_charclass_init(GRX_CharClass * cls, const GRX_Allocator * allocator,
+    GRX_Work * work) {
   if (!cls) {
     return;
   }
 
   cls->allocator = allocator ? allocator : grx_allocator_default();
+  cls->work = work;
   cls->ranges = NULL;
   cls->count = 0;
   cls->capacity = 0;
   cls->negated = 0;
+}
+
+/** Move every range from `from` to `to`, in counted pieces. */
+static void move_tail(GRX_CharClass * cls, size_t to, size_t from) {
+  size_t left = cls->count - from;
+  const size_t block = (size_t)GRX_WORK_COPY * 16;
+  // Whichever end is moved first is the one the other pieces do not cover.
+  for (size_t done = 0; done < left; done += block) {
+    size_t now = left - done < block ? left - done : block;
+    size_t at = to > from ? left - done - now : done;
+    memmove(&cls->ranges[to + at], &cls->ranges[from + at],
+        now * sizeof(GRX_CharRange));
+    grx_work(cls->work, now / GRX_WORK_COPY);
+  }
 }
 
 GRX_Result grx_charclass_add_range(GRX_CharClass * cls, uint32_t low,
@@ -272,6 +309,7 @@ GRX_Result grx_charclass_add_range(GRX_CharClass * cls, uint32_t low,
   size_t last = first;
   while (last < cls->count && cls->ranges[last].low <= high + 1) {
     last++;
+    grx_work(cls->work, 1);
   }
 
   uint32_t merged_low = low;
@@ -287,14 +325,16 @@ GRX_Result grx_charclass_add_range(GRX_CharClass * cls, uint32_t low,
 
   size_t removed = last - first;
   size_t final_count = cls->count - removed + 1;
-  GRX_Result result = reserve(cls, final_count, limits);
+  GRX_Result result = grx_work(cls->work, 1);
+  if (result == GRX_OK) {
+    result = reserve(cls, final_count, limits);
+  }
   if (result != GRX_OK) {
     return result;
   }
 
   if (removed != 1) {
-    memmove(&cls->ranges[first + 1], &cls->ranges[last],
-        (cls->count - last) * sizeof(GRX_CharRange));
+    move_tail(cls, first + 1, last);
   }
   cls->ranges[first].low = merged_low;
   cls->ranges[first].high = merged_high;
@@ -333,8 +373,11 @@ GRX_Result grx_charclass_add_property(GRX_CharClass * cls, uint32_t property,
   // happens to a set that outgrows it.
   GUNI_Range ranges[GRX_PROPERTY_RANGES_MAX];
   size_t count = 0;
-  GRX_Result result = grx_unicode_property_ranges(
-      property, ranges, GRX_PROPERTY_RANGES_MAX, &count);
+  GRX_Result result = grx_work(cls->work, 1);
+  if (result == GRX_OK) {
+    result = grx_unicode_property_ranges(
+        property, ranges, GRX_PROPERTY_RANGES_MAX, &count);
+  }
   if (result != GRX_OK) {
     return result;
   }
@@ -403,6 +446,7 @@ GRX_Result grx_charclass_complement(
     .count = 1,
     .capacity = 0,
     .negated = 0,
+    .work = cls->work,
   };
 
   // Symmetric difference with everything is the complement: a code point is
@@ -432,7 +476,7 @@ GRX_Result grx_charclass_fold_closure(GRX_CharClass * cls, GRX_FoldKind kind,
 
   size_t orbits = grx_unicode_orbit_table_size(kind);
   if (!orbits) {
-    return GRX_OK;
+    return grx_work(cls->work, 1);
   }
 
   // Collect first, add second. Adding while walking would let a code point
@@ -441,10 +485,15 @@ GRX_Result grx_charclass_fold_closure(GRX_CharClass * cls, GRX_FoldKind kind,
   // answer is "every orbit the *original* class touches" and reading the
   // class as it changes would be reading the answer into the question.
   GRX_CharClass additions;
-  grx_charclass_init(&additions, cls->allocator);
+  grx_charclass_init(&additions, cls->allocator, cls->work);
 
   GRX_Result result = GRX_OK;
   for (size_t i = 0; i < orbits; i++) {
+    // Each member is a binary search.
+    result = grx_work(cls->work, 2);
+    if (result != GRX_OK) {
+      break;
+    }
     uint32_t members[GRX_FOLD_ORBIT_MAX];
     size_t count = grx_unicode_orbit_table_at(kind, i, members);
 
@@ -501,7 +550,7 @@ GRX_Result grx_charclass_fold_item(GRX_CharClass * cls, GRX_FoldKind kind,
   }
 
   GRX_CharClass additions;
-  grx_charclass_init(&additions, cls->allocator);
+  grx_charclass_init(&additions, cls->allocator, cls->work);
   GRX_Result result = GRX_OK;
   if (single) {
     if (cls->count) {
@@ -519,6 +568,7 @@ GRX_Result grx_charclass_fold_item(GRX_CharClass * cls, GRX_FoldKind kind,
     // table is the list of the ones a range can gain.
     size_t orbits = grx_unicode_orbit_table_size(kind);
     for (size_t i = 0; i < orbits && result == GRX_OK; i++) {
+      result = grx_work(cls->work, 4);
       uint32_t members[GRX_FOLD_ORBIT_MAX];
       size_t count = grx_unicode_orbit_table_at(kind, i, members);
       for (size_t j = 0; j < count && result == GRX_OK; j++) {
@@ -553,8 +603,11 @@ GRX_Result grx_charclass_copy(GRX_CharClass * cls, const GRX_CharClass * other,
     return result;
   }
 
-  if (other->count) {
-    memcpy(cls->ranges, other->ranges, other->count * sizeof(GRX_CharRange));
+  result = grx_work_copy(cls->work, cls->ranges, other->ranges, other->count,
+      sizeof(GRX_CharRange), GRX_WORK_COPY);
+  if (result != GRX_OK) {
+    cls->count = 0;
+    return result;
   }
   cls->count = other->count;
   cls->negated = other->negated;
@@ -674,6 +727,20 @@ GRX_Result grx_class_table_add(GRX_ClassTable * table,
   return grx_arena_append(&table->refs, &ref, out_index);
 }
 
+/** Whether two range arrays are the same, compared in counted pieces. */
+static int same_ranges(GRX_Work * work, const GRX_CharRange * a,
+    const GRX_CharRange * b, size_t count) {
+  const size_t block = (size_t)GRX_WORK_COPY * 16;
+  for (size_t at = 0; at < count; at += block) {
+    size_t now = count - at < block ? count - at : block;
+    if (memcmp(a + at, b + at, now * sizeof(GRX_CharRange)) != 0) {
+      return 0;
+    }
+    grx_work(work, now / GRX_WORK_COPY);
+  }
+  return 1;
+}
+
 GRX_Result grx_class_table_add_class(GRX_ClassTable * table,
     const GRX_CharClass * cls, uint32_t * out_index) {
   if (!table || !cls || cls->negated) {
@@ -689,11 +756,14 @@ GRX_Result grx_class_table_add_class(GRX_ClassTable * table,
     size_t count = 0;
     const GRX_CharRange * ranges
         = grx_class_table_get(table, (uint32_t)i, &count);
+    GRX_Result result = grx_work(cls->work, 1);
+    if (result != GRX_OK) {
+      return result;
+    }
     if (count != cls->count) {
       continue;
     }
-    if (!count || memcmp(ranges, cls->ranges,
-                      count * sizeof(GRX_CharRange)) == 0) {
+    if (same_ranges(cls->work, ranges, cls->ranges, count)) {
       if (out_index) {
         *out_index = (uint32_t)i;
       }

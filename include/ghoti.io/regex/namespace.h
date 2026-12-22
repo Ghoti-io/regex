@@ -109,6 +109,7 @@
 #define grx_pattern_parse GHOTIIO_REGEX(grx_pattern_parse)
 #define grx_pattern_parse_with_allocator                                       \
   GHOTIIO_REGEX(grx_pattern_parse_with_allocator)
+#define grx_pattern_parse_polled GHOTIIO_REGEX(grx_pattern_parse_polled)
 #define grx_pattern_parse_text GHOTIIO_REGEX(grx_pattern_parse_text)
 #define grx_pattern_syntax GHOTIIO_REGEX(grx_pattern_syntax)
 #define grx_regex_capture_count GHOTIIO_REGEX(grx_regex_capture_count)
@@ -116,6 +117,7 @@
 #define grx_regex_capture_name GHOTIIO_REGEX(grx_regex_capture_name)
 #define grx_regex_compile GHOTIIO_REGEX(grx_regex_compile)
 #define grx_regex_compile_pattern GHOTIIO_REGEX(grx_regex_compile_pattern)
+#define grx_regex_compile_polled GHOTIIO_REGEX(grx_regex_compile_polled)
 #define grx_regex_compile_text GHOTIIO_REGEX(grx_regex_compile_text)
 #define grx_regex_compile_with_allocator                                       \
   GHOTIIO_REGEX(grx_regex_compile_with_allocator)

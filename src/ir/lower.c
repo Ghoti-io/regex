@@ -46,6 +46,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../unicode/unicode_internal.h"
 #include "lower_internal.h"
@@ -217,7 +218,7 @@ static GRX_Result widen_cased_property(
   }
 
   GRX_CharClass all;
-  grx_charclass_init(&all, out->allocator);
+  grx_charclass_init(&all, out->allocator, out->work);
   GRX_Result result = GRX_OK;
   for (size_t i = 0; i < 3 && result == GRX_OK; i++) {
     // The JDK's own predicate is spelled for its resolver only, and that
@@ -234,7 +235,7 @@ static GRX_Result widen_cased_property(
   }
   if (result == GRX_OK && rule == GRX_CASELESS_PROPERTIES_DOTNET) {
     GRX_CharClass plane;
-    grx_charclass_init(&plane, out->allocator);
+    grx_charclass_init(&plane, out->allocator, out->work);
     result = grx_charclass_add_range(&plane, 0, 0xFFFF, low->limits);
     if (result == GRX_OK) {
       result = grx_charclass_intersect(&all, &plane, low->limits);
@@ -507,7 +508,7 @@ static GRX_Result posix_class_named_set(Lowering * low, const char * name,
     // pcre2test and perl exactly, 0 difference each.
     int print_class = strcmp(name, "print") == 0;
     GRX_CharClass excluded;
-    grx_charclass_init(&excluded, out->allocator);
+    grx_charclass_init(&excluded, out->allocator, out->work);
     GRX_Result result = add_property_named(low, "Cc", &excluded);
     if (result == GRX_OK) {
       result = add_property_named(low, "Cn", &excluded);
@@ -742,7 +743,7 @@ static GRX_Result item_base_set(Lowering * low, const GRX_ClassItem * item,
       if (low->profile.space_excludes_vertical_tab
           && (kind == GRX_SHORTHAND_SPACE || kind == GRX_SHORTHAND_NOT_SPACE)) {
         GRX_CharClass tab;
-        grx_charclass_init(&tab, out->allocator);
+        grx_charclass_init(&tab, out->allocator, out->work);
         result = grx_charclass_add_range(&tab, 0x0B, 0x0B, low->limits);
         if (result == GRX_OK) {
           result = kind == GRX_SHORTHAND_SPACE
@@ -837,7 +838,7 @@ static GRX_Result exclude_line_terminators(
   }
 
   GRX_CharClass terminators;
-  grx_charclass_init(&terminators, out->allocator);
+  grx_charclass_init(&terminators, out->allocator, out->work);
   GRX_Result result
       = grx_newline_set(&terminators, current_newlines(low), low->limits);
   if (result == GRX_OK) {
@@ -873,9 +874,10 @@ static GRX_Result evaluate_class(
   // run. Empty for every dialect but vim, where a class costs one more empty
   // set and one union of it.
   GRX_CharClass unfolded;
-  grx_charclass_init(&unfolded, out->allocator);
+  grx_charclass_init(&unfolded, out->allocator, out->work);
 
   for (uint32_t i = 0; i < node->b; i++) {
+    grx_work(low->ir->work, 1);
     const GRX_ClassItem * item = GRX_ARENA_AT(
         const GRX_ClassItem, &low->pattern->class_items, node->a + i);
     if (!item) {
@@ -899,7 +901,7 @@ static GRX_Result evaluate_class(
     }
 
     GRX_CharClass piece;
-    grx_charclass_init(&piece, out->allocator);
+    grx_charclass_init(&piece, out->allocator, out->work);
     GRX_Result result = item_base_set(low, item, node, &piece);
 
     if (result == GRX_OK && (item->flags & GRX_CLASS_ITEM_NEGATED)) {
@@ -1001,7 +1003,7 @@ static GRX_Result evaluate_class(
 
   if (node->flags & GRX_NODE_EXCLUDE_LF) {
     GRX_CharClass newline;
-    grx_charclass_init(&newline, out->allocator);
+    grx_charclass_init(&newline, out->allocator, out->work);
     result = grx_charclass_add_range(&newline, '\n', '\n', low->limits);
     if (result == GRX_OK) {
       result = grx_charclass_canonicalize(out, low->limits);
@@ -1045,13 +1047,14 @@ static GRX_Result evaluate_class_expression(
   int first = 1;
 
   while (child != GRX_INDEX_NONE) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * operand = grx_pattern_node(low->pattern, child);
     if (!operand) {
       return fail(low, GRX_DIAG_INTERNAL, node);
     }
 
     GRX_CharClass piece;
-    grx_charclass_init(&piece, out->allocator);
+    grx_charclass_init(&piece, out->allocator, out->work);
     GRX_Result result = evaluate_class_expression(low, operand, &piece);
     if (result == GRX_OK) {
       result = grx_charclass_canonicalize(&piece, low->limits);
@@ -1123,7 +1126,7 @@ static GRX_Result newline_class(Lowering * low, uint32_t * out_index) {
   }
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, low->ir->allocator);
+  grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
   GRX_Result result
       = grx_newline_set(&cls, current_newlines(low), low->limits);
   if (result == GRX_OK) {
@@ -1152,7 +1155,7 @@ static GRX_Result word_class(Lowering * low, uint32_t * out_index) {
   }
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, low->ir->allocator);
+  grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
   GRX_Result result = grx_shorthand_set(&cls,
       shorthands_for(low, GRX_SHORTHAND_WORD), low->profile.word_set,
       low->profile.mongolian_separator_is_space, GRX_SHORTHAND_WORD,
@@ -1216,12 +1219,13 @@ static GRX_Result composing_class(Lowering * low, uint32_t * out_index) {
   }
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, low->ir->allocator);
+  grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
   GRX_Result result = GRX_OK;
   uint32_t lo = 0;
   uint32_t hi = 0;
   for (size_t i = 0; result == GRX_OK
       && grx_display_composing_range(i, &lo, &hi); i++) {
+    grx_work(low->ir->work, 1);
     result = grx_charclass_add_range(&cls, lo, hi, low->limits);
   }
   if (result == GRX_OK) {
@@ -1369,6 +1373,7 @@ static GRX_Result lower_cluster(Lowering * low, const uint32_t * points,
     uint32_t exact = GRX_INDEX_NONE;
     GRX_Result result = add(low, GRX_IR_CONCAT, node, &exact);
     for (size_t i = 0; result == GRX_OK && i < length; i++) {
+      grx_work(low->ir->work, 1);
       uint32_t scalar = GRX_INDEX_NONE;
       result = lower_codepoint(low, points[i], node, &scalar);
       if (result == GRX_OK) {
@@ -1409,11 +1414,12 @@ static GRX_Result lower_cluster(Lowering * low, const uint32_t * points,
   int wildcard = is_composing(points[0]);
   if (wildcard) {
     GRX_CharClass bases;
-    grx_charclass_init(&bases, low->ir->allocator);
+    grx_charclass_init(&bases, low->ir->allocator, low->ir->work);
     size_t count = 0;
     const GRX_CharRange * marks =
         grx_class_table_get(&low->ir->classes, index, &count);
     for (size_t i = 0; result == GRX_OK && i < count; i++) {
+      grx_work(low->ir->work, 1);
       result = grx_charclass_add_range(
           &bases, marks[i].low, marks[i].high, low->limits);
     }
@@ -1464,6 +1470,7 @@ static GRX_Result lower_cluster(Lowering * low, const uint32_t * points,
   }
 
   for (size_t i = wildcard ? 0 : 1; result == GRX_OK && i < length; i++) {
+    grx_work(low->ir->work, 1);
     uint32_t look = GRX_INDEX_NONE;
     result = add(low, GRX_IR_LOOK, node, &look);
     if (result != GRX_OK) {
@@ -1698,9 +1705,10 @@ static GRX_Result lower_codepoint(Lowering * low, uint32_t codepoint,
   }
 
   GRX_CharClass cls;
-  grx_charclass_init(&cls, low->ir->allocator);
+  grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
   GRX_Result result = GRX_OK;
   for (size_t i = 0; i < members && result == GRX_OK; i++) {
+    grx_work(low->ir->work, 1);
     result = grx_charclass_add_range(&cls, orbit[i], orbit[i], low->limits);
   }
   uint32_t class_index = GRX_INDEX_NONE;
@@ -1763,6 +1771,7 @@ static GRX_Result fold_run_target(Lowering * low, const uint32_t * points,
       out_target, low->ir->allocator, sizeof(uint32_t), 0, GRX_DIAG_NONE);
 
   for (size_t i = 0; i < length; i++) {
+    grx_work(low->ir->work, 1);
     uint32_t folded[GRX_FULL_FOLD_MAX];
     size_t written = grx_unicode_fold_full(points[i], folded);
     if (!full_fold_allowed(low->fold, folded, written)) {
@@ -1772,6 +1781,7 @@ static GRX_Result fold_run_target(Lowering * low, const uint32_t * points,
       written = 1;
     }
     for (size_t j = 0; j < written; j++) {
+      grx_work(low->ir->work, 1);
       GRX_Result result = grx_arena_append(out_target, &folded[j], NULL);
       if (result != GRX_OK) {
         return result;
@@ -1862,8 +1872,10 @@ static GRX_Result lower_fold_run(Lowering * low, const uint32_t * target,
   }
 
   for (size_t i = 0; i < n; i++) {
+    grx_work(low->ir->work, 1);
     int left = 0;
     for (size_t span = 1; span <= GRX_FULL_FOLD_MAX && i + span <= n; span++) {
+      grx_work(low->ir->work, 1);
       uint32_t sources[GRX_FULL_FOLD_SOURCE_MAX];
       size_t count
           = grx_unicode_fold_full_sources(target + i, span, sources);
@@ -1872,9 +1884,10 @@ static GRX_Result lower_fold_run(Lowering * low, const uint32_t * target,
       }
 
       GRX_CharClass cls;
-      grx_charclass_init(&cls, low->ir->allocator);
+      grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
       result = GRX_OK;
       for (size_t j = 0; j < count && result == GRX_OK; j++) {
+        grx_work(low->ir->work, 1);
         result
             = grx_charclass_add_range(&cls, sources[j], sources[j], low->limits);
       }
@@ -2264,6 +2277,7 @@ static GRX_Result lower_optional_sequence(
   uint32_t tail = GRX_INDEX_NONE;
   *out_node = GRX_INDEX_NONE;
   for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * member = grx_pattern_node(low->pattern, child);
     if (!member) {
       return fail(low, GRX_DIAG_INTERNAL, node);
@@ -2526,6 +2540,9 @@ static void adopt_options(Lowering * low, uint32_t options) {
 static GRX_Result resolve_name(Lowering * low, const char * name,
     uint32_t * out_group, size_t * out_definition) {
   for (size_t i = 0; i < low->pattern->nodes.count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_Node * node = grx_pattern_node(low->pattern, (uint32_t)i);
     if (!node || node->kind != GRX_NODE_GROUP
         || !(node->flags & GRX_NODE_NAMED)) {
@@ -2568,6 +2585,7 @@ static GRX_Result lower_scan(
   }
 
   for (size_t i = 0; i < written; i += 2) {
+    grx_work(low->ir->work, 1);
     if (entries[i] == GRX_SCAN_ENTRY_NAME) {
       // Every group of that name, in the order they were written, and not
       // just the first: `(?J)(?:(?'A'a)|(?<A>b))(*scs:('A')b)` scans the one
@@ -2579,6 +2597,7 @@ static GRX_Result lower_scan(
       }
       int found = 0;
       for (size_t j = 0; j < low->pattern->nodes.count; j++) {
+        grx_work(low->ir->work, 1);
         const GRX_Node * candidate
             = grx_pattern_node(low->pattern, (uint32_t)j);
         if (!candidate || candidate->kind != GRX_NODE_GROUP
@@ -2885,6 +2904,7 @@ static GRX_Result lower_conditional(
   uint32_t first = node->first_child;
   uint32_t leading = GRX_INDEX_NONE;
   while (kind == GRX_COND_ASSERTION && first != GRX_INDEX_NONE) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * part = grx_pattern_node(low->pattern, first);
     if (!part || part->kind != GRX_NODE_CALLOUT) {
       break;
@@ -2940,6 +2960,7 @@ static GRX_Result lower_conditional(
     GRX_Result hoisted = add(low, GRX_IR_CONCAT, node, &sequence);
     for (uint32_t child = leading;
         hoisted == GRX_OK && child != first && child != GRX_INDEX_NONE;) {
+      grx_work(low->ir->work, 1);
       const GRX_Node * part = grx_pattern_node(low->pattern, child);
       if (!part) {
         return fail(low, GRX_DIAG_INTERNAL, node);
@@ -2973,6 +2994,7 @@ static GRX_Result lower_conditional(
   }
 
   for (uint32_t child = first; child != GRX_INDEX_NONE;) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * part = grx_pattern_node(low->pattern, child);
     if (!part) {
       return fail(low, GRX_DIAG_INTERNAL, node);
@@ -3039,6 +3061,9 @@ static GRX_Result lower_options(
 static size_t name_definitions(Lowering * low, const char * name) {
   size_t count = 0;
   for (size_t i = 0; i < low->pattern->nodes.count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_Node * node = grx_pattern_node(low->pattern, (uint32_t)i);
     if (!node || node->kind != GRX_NODE_GROUP
         || !(node->flags & GRX_NODE_NAMED)) {
@@ -3075,6 +3100,7 @@ static GRX_Result name_group_list(Lowering * low, const char * name,
     return storage_failed(low, listed, node);
   }
   for (size_t i = 0; i < low->pattern->nodes.count; i++) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * candidate = grx_pattern_node(low->pattern, (uint32_t)i);
     if (!candidate || candidate->kind != GRX_NODE_GROUP
         || !(candidate->flags & GRX_NODE_NAMED)) {
@@ -3187,7 +3213,7 @@ static GRX_Result lower_repeat(
     // a class matches nothing without making the program irregular - the
     // Pike engine can still run the rest of the pattern.
     GRX_CharClass empty;
-    grx_charclass_init(&empty, low->ir->allocator);
+    grx_charclass_init(&empty, low->ir->allocator, low->ir->work);
     uint32_t class_index = GRX_INDEX_NONE;
     GRX_Result impossible = intern(low, &empty, node, &class_index);
     grx_charclass_clear(&empty);
@@ -3284,6 +3310,9 @@ static GRX_Result lower_repeat(
     repeat->flags |= GRX_IR_REPEAT_SERIAL_OPTIONALS;
   if (low->profile.assertion_context_from_continuation) {
     for (size_t i = body_nodes_begin; i < low->ir->nodes.count; i++) {
+      if (grx_work(low->ir->work, 1) != GRX_OK) {
+        break;
+      }
       const GRX_IRNode * part = grx_ir_node(low->ir, (uint32_t)i);
       if (part->kind == GRX_IR_BACKREF &&
           (part->flags & GRX_IR_BACKREF_OPEN)) {
@@ -3486,6 +3515,9 @@ static int branch_is_nothing(const Lowering * low, uint32_t index) {
     return 0;
   }
   for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_IRNode * inner = grx_ir_node(low->ir, child);
     if (!inner || !branch_is_nothing(low, child)) {
       return 0;
@@ -3564,9 +3596,11 @@ static GRX_Result lower_old_ignore_run(Lowering * low, const uint32_t * points,
   size_t bases = 0;
   size_t total_bases = 0;
   for (size_t i = 0; i < length; i++) {
+    grx_work(low->ir->work, 1);
     total_bases += !is_composing(points[i]);
   }
   for (size_t i = 0; result == GRX_OK && i < length; i++) {
+    grx_work(low->ir->work, 1);
     uint32_t scalar = GRX_INDEX_NONE;
     result = lower_codepoint(low, points[i], node, &scalar);
     if (result == GRX_OK)
@@ -3631,6 +3665,9 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
 
   int previous_literal = 0;
   for (uint32_t child = node->first_child; child != GRX_INDEX_NONE;) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     const GRX_Node * child_node = grx_pattern_node(low->pattern, child);
     if (!child_node) {
       return fail(low, GRX_DIAG_INTERNAL, node);
@@ -3653,6 +3690,7 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
       grx_arena_init(
           &run, low->ir->allocator, sizeof(uint32_t), 0, GRX_DIAG_NONE);
       for (uint32_t scan = child; scan != GRX_INDEX_NONE;) {
+        grx_work(low->ir->work, 1);
         const GRX_Node * literal = grx_pattern_node(low->pattern, scan);
         if (!literal || literal->kind != GRX_NODE_LITERAL) {
           break;
@@ -3664,6 +3702,7 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
           break;
         }
         for (uint32_t i = 0; i < literal->b && result == GRX_OK; i++) {
+          grx_work(low->ir->work, 1);
           result = grx_arena_append(&run, &points[i], NULL);
         }
         if (result != GRX_OK) {
@@ -3740,6 +3779,7 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
         uint32_t after = child;
         for (uint32_t scan = child;
             result == GRX_OK && scan != GRX_INDEX_NONE;) {
+          grx_work(low->ir->work, 1);
           const GRX_Node * literal = grx_pattern_node(low->pattern, scan);
           if (!literal || literal->kind != GRX_NODE_LITERAL ||
               (literal->flags & GRX_NODE_NUMERIC))
@@ -3747,6 +3787,7 @@ static GRX_Result lower_sequence(Lowering * low, const GRX_Node * node,
           const uint32_t * points =
               GRX_ARENA_AT(const uint32_t, &low->pattern->literals, literal->a);
           for (size_t i = 0; result == GRX_OK && i < literal->b; i++) {
+            grx_work(low->ir->work, 1);
             result = grx_arena_append(&run, &points[i], NULL);
           }
           after = literal->next_sibling;
@@ -3854,8 +3895,9 @@ typedef struct {
   GRX_Arena buckets;
 } ClassSet;
 
-static void class_set_init(ClassSet * value, const GRX_Allocator * allocator) {
-  grx_charclass_init(&value->set, allocator);
+static void class_set_init(ClassSet * value, const GRX_Allocator * allocator,
+    GRX_Work * work) {
+  grx_charclass_init(&value->set, allocator, work);
   grx_arena_init(&value->runs, allocator, sizeof(uint32_t), 0,
       GRX_DIAG_OUT_OF_MEMORY);
   grx_arena_init(&value->offsets, allocator, sizeof(uint32_t), 0,
@@ -3863,6 +3905,9 @@ static void class_set_init(ClassSet * value, const GRX_Allocator * allocator) {
   grx_arena_init(&value->buckets, allocator, sizeof(uint32_t), 0,
       GRX_DIAG_OUT_OF_MEMORY);
   value->count = 0;
+  value->runs.work = work;
+  value->offsets.work = work;
+  value->buckets.work = work;
 }
 
 static void class_set_clear(ClassSet * value) {
@@ -3919,6 +3964,7 @@ static int class_set_run_is(const ClassSet * value, size_t index,
     return length == 0;
   }
   for (size_t at = 0; at < length; at++) {
+    grx_work(value->set.work, 1);
     if (candidate[at] != points[at]) {
       return 0;
     }
@@ -3947,6 +3993,7 @@ static int class_set_holds(
     // Open addressing, so a run of the table ends at the first empty slot and
     // the loop cannot outlast the table even if every slot is full.
     for (size_t probe = 0; probe <= mask; probe++) {
+      grx_work(value->set.work, 1);
       const uint32_t * entry
           = GRX_ARENA_AT(const uint32_t, &value->buckets, slot);
       if (!entry || !*entry) {
@@ -3961,6 +4008,7 @@ static int class_set_holds(
   }
 
   for (size_t i = 0; i < value->count; i++) {
+    grx_work(value->set.work, 1);
     if (class_set_run_is(value, i, points, length)) {
       return 1;
     }
@@ -3982,6 +4030,7 @@ static void class_set_index_put(ClassSet * value, size_t index) {
   size_t mask = value->buckets.count - 1;
   size_t slot = (size_t)class_set_hash(points, length) & mask;
   for (size_t probe = 0; probe <= mask; probe++) {
+    grx_work(value->set.work, 1);
     uint32_t * entry = GRX_ARENA_AT(uint32_t, &value->buckets, slot);
     if (!entry) {
       return;
@@ -4009,6 +4058,7 @@ static void class_set_index_reserve(ClassSet * value) {
 
   size_t wanted = value->buckets.count ? value->buckets.count * 2 : 16;
   while (wanted < (value->count + 1) * 2) {
+    grx_work(value->set.work, 1);
     wanted *= 2;
   }
 
@@ -4021,7 +4071,8 @@ static void class_set_index_reserve(ClassSet * value) {
     return;
   }
   for (size_t i = 0; i < wanted; i++) {
-    if (grx_arena_append(&grown, NULL, NULL) != GRX_OK) {
+    if (grx_work(value->set.work, 1) != GRX_OK
+        || grx_arena_append(&grown, NULL, NULL) != GRX_OK) {
       grx_arena_clear(&grown);
       grx_arena_clear(&value->buckets);
       return;
@@ -4031,6 +4082,9 @@ static void class_set_index_reserve(ClassSet * value) {
   grx_arena_clear(&value->buckets);
   value->buckets = grown;
   for (size_t i = 0; i < value->count; i++) {
+    if (grx_work(value->set.work, 1) != GRX_OK) {
+      break;
+    }
     class_set_index_put(value, i);
   }
 }
@@ -4058,6 +4112,7 @@ static GRX_Result class_set_add(ClassSet * value, const uint32_t * points,
     result = grx_arena_append(&value->runs, &count, NULL);
   }
   for (size_t i = 0; result == GRX_OK && i < length; i++) {
+    grx_work(value->set.work, 1);
     result = grx_arena_append(&value->runs, &points[i], NULL);
   }
   if (result == GRX_OK) {
@@ -4076,6 +4131,9 @@ static GRX_Result class_set_add(ClassSet * value, const uint32_t * points,
 static GRX_Result class_set_filter_runs(ClassSet * into, const ClassSet * from,
     const ClassSet * other, int keep_when_present, const GRX_Limits * limits) {
   for (size_t i = 0; i < from->count; i++) {
+    if (grx_work(into->set.work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     size_t length = 0;
     const uint32_t * points = class_set_run(from, i, &length);
     if (!points && length) {
@@ -4097,6 +4155,9 @@ static GRX_Result class_set_union(
     ClassSet * a, const ClassSet * b, const GRX_Limits * limits) {
   GRX_Result result = grx_charclass_union(&a->set, &b->set, limits);
   for (size_t i = 0; result == GRX_OK && i < b->count; i++) {
+    if (grx_work(a->set.work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     size_t length = 0;
     const uint32_t * points = class_set_run(b, i, &length);
     if (!points && length) {
@@ -4120,7 +4181,7 @@ static GRX_Result class_set_combine(ClassSet * a, const ClassSet * b,
   // The runs are filtered rather than rebuilt in place, because both
   // operations remove members and an arena has no way to remove one.
   ClassSet kept;
-  class_set_init(&kept, a->set.allocator);
+  class_set_init(&kept, a->set.allocator, a->set.work);
   result = class_set_filter_runs(&kept, a, b, subtract ? 0 : 1, limits);
   if (result == GRX_OK) {
     grx_arena_clear(&a->runs);
@@ -4195,6 +4256,9 @@ static GRX_Result class_set_item(Lowering * low, const GRX_ClassItem * item,
       }
       size_t members = grx_unicode_string_set_size(set);
       for (size_t i = 0; i < members; i++) {
+        if (grx_work(low->ir->work, 1) != GRX_OK) {
+          return GRX_ERR_LIMIT;
+        }
         const uint32_t * points = NULL;
         size_t length = grx_unicode_string_set_at(set, i, &points);
         if (!length) {
@@ -4228,6 +4292,7 @@ static GRX_Result evaluate_class_set(
   if (node->kind == GRX_NODE_STRING_SET) {
     uint32_t index = node->a;
     for (uint32_t i = 0; i < node->b; i++) {
+      grx_work(low->ir->work, 1);
       size_t length = 0;
       uint32_t next = GRX_INDEX_NONE;
       const uint32_t * points
@@ -4250,13 +4315,14 @@ static GRX_Result evaluate_class_set(
     uint32_t child = node->first_child;
     int first = 1;
     while (child != GRX_INDEX_NONE) {
+      grx_work(low->ir->work, 1);
       const GRX_Node * operand = grx_pattern_node(low->pattern, child);
       if (!operand) {
         return fail(low, GRX_DIAG_INTERNAL, node);
       }
 
       ClassSet piece;
-      class_set_init(&piece, out->set.allocator);
+      class_set_init(&piece, out->set.allocator, out->set.work);
       GRX_Result result = evaluate_class_set(low, operand, &piece);
       if (result == GRX_OK) {
         result = (first || is_union)
@@ -4281,6 +4347,7 @@ static GRX_Result evaluate_class_set(
   // MaybeSimpleCaseFolding and is why `[^\P{Lu}]` differs between `u` and
   // `v`.
   for (uint32_t i = 0; i < node->b; i++) {
+    grx_work(low->ir->work, 1);
     const GRX_ClassItem * item = GRX_ARENA_AT(
         const GRX_ClassItem, &low->pattern->class_items, node->a + i);
     if (!item) {
@@ -4288,7 +4355,7 @@ static GRX_Result evaluate_class_set(
     }
 
     ClassSet piece;
-    class_set_init(&piece, out->set.allocator);
+    class_set_init(&piece, out->set.allocator, out->set.work);
     GRX_Result result = class_set_item(low, item, node, &piece);
 
     if (result == GRX_OK && (item->flags & GRX_CLASS_ITEM_NEGATED)) {
@@ -4352,6 +4419,7 @@ static GRX_Result lower_run_clusters(Lowering * low, const uint32_t * points,
             low, node, sequence, GRX_ASSERT_CLUSTER_BOUNDARY);
       }
       for (size_t i = 0; result == GRX_OK && i < length; i++) {
+        grx_work(low->ir->work, 1);
         uint32_t scalar = GRX_INDEX_NONE;
         result = lower_codepoint(low, points[i], node, &scalar);
         if (result == GRX_OK && !low->profile.scalar_collections &&
@@ -4380,6 +4448,7 @@ static GRX_Result lower_run_clusters(Lowering * low, const uint32_t * points,
     GRX_Result result = add(low, GRX_IR_CONCAT, node, &sequence);
     size_t bases = low->adjacent_literal ? 1u : 0u;
     for (size_t i = 0; result == GRX_OK && i < length; i++) {
+      grx_work(low->ir->work, 1);
       if (is_composing(points[i])) {
         continue;
       }
@@ -4420,8 +4489,10 @@ static GRX_Result lower_run_clusters(Lowering * low, const uint32_t * points,
   GRX_Result result = add(low, GRX_IR_CONCAT, node, &sequence);
   size_t i = 0;
   while (result == GRX_OK && i < length) {
+    grx_work(low->ir->work, 1);
     size_t span = 1;
     while (i + span < length && is_composing(points[i + span])) {
+      grx_work(low->ir->work, 1);
       span++;
     }
     uint32_t child = GRX_INDEX_NONE;
@@ -4485,6 +4556,7 @@ static GRX_Result lower_run(Lowering * low, const uint32_t * points,
 
   GRX_Result result = add(low, GRX_IR_CONCAT, node, out_node);
   for (size_t i = 0; result == GRX_OK && i < length; i++) {
+    grx_work(low->ir->work, 1);
     uint32_t child = GRX_INDEX_NONE;
     result = lower_codepoint(low, points[i], node, &child);
     if (result == GRX_OK) {
@@ -4524,7 +4596,7 @@ static GRX_Result lower_class_set(
   }
 
   ClassSet value;
-  class_set_init(&value, low->ir->allocator);
+  class_set_init(&value, low->ir->allocator, low->ir->work);
   GRX_Result result = evaluate_class_set(low, node, &value);
   if (result != GRX_OK) {
     class_set_clear(&value);
@@ -4552,6 +4624,9 @@ static GRX_Result lower_class_set(
   // pointers.
   size_t longest = 0;
   for (size_t i = 0; i < value.count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     size_t length = 0;
     (void)class_set_run(&value, i, &length);
     if (length > longest) {
@@ -4563,7 +4638,9 @@ static GRX_Result lower_class_set(
   uint32_t alternation = *out_node;
 
   for (size_t want = longest; want >= 2 && result == GRX_OK; want--) {
+    grx_work(low->ir->work, 1);
     for (size_t i = 0; i < value.count && result == GRX_OK; i++) {
+      grx_work(low->ir->work, 1);
       size_t length = 0;
       const uint32_t * points = class_set_run(&value, i, &length);
       if (length != want) {
@@ -4592,6 +4669,7 @@ static GRX_Result lower_class_set(
 
   // The empty string sorts last, so that `[\q{|ab}]` prefers "ab".
   for (size_t i = 0; i < value.count && result == GRX_OK; i++) {
+    grx_work(low->ir->work, 1);
     size_t length = 0;
     (void)class_set_run(&value, i, &length);
     if (length) {
@@ -4656,6 +4734,7 @@ static GRX_Result lower_class_full_folds(Lowering * low,
   size_t count = 0;
 
   for (uint32_t i = 0; i < node->b; i++) {
+    grx_work(low->ir->work, 1);
     const GRX_ClassItem * item = GRX_ARENA_AT(
         const GRX_ClassItem, &low->pattern->class_items, node->a + i);
     if (!item) {
@@ -4679,6 +4758,7 @@ static GRX_Result lower_class_full_folds(Lowering * low,
     // branch answers for both.
     int seen = 0;
     for (size_t j = 0; j < count && !seen; j++) {
+      grx_work(low->ir->work, 1);
       seen = lengths[j] == length
           && memcmp(folds[j], fold, length * sizeof(uint32_t)) == 0;
     }
@@ -4706,9 +4786,11 @@ static GRX_Result lower_class_full_folds(Lowering * low,
     result = attach(low, alternation, class_node);
   }
   for (size_t i = 0; result == GRX_OK && i < count; i++) {
+    grx_work(low->ir->work, 1);
     uint32_t branch = GRX_INDEX_NONE;
     result = add(low, GRX_IR_CONCAT, node, &branch);
     for (size_t j = 0; result == GRX_OK && j < lengths[i]; j++) {
+      grx_work(low->ir->work, 1);
       uint32_t child = GRX_INDEX_NONE;
       result = lower_codepoint(low, folds[i][j], node, &child);
       if (result == GRX_OK) {
@@ -4742,6 +4824,7 @@ static GRX_Result lower_marked_collection(
       GRX_ARENA_AT(const GRX_ClassItem, &low->pattern->class_items, node->a);
   size_t marked = node->b;
   for (size_t i = 1; i < node->b; i++) {
+    grx_work(low->ir->work, 1);
     if (items[i].kind == GRX_CLASS_ITEM_SINGLE && is_composing(items[i].lo) &&
         !(items[i].flags & GRX_CLASS_ITEM_RANGE_MARK) &&
         items[i - 1].kind == GRX_CLASS_ITEM_SINGLE &&
@@ -4767,6 +4850,7 @@ static GRX_Result lower_marked_collection(
     for (size_t i = 1; result == GRX_OK && i < node->b &&
         items[i].kind == GRX_CLASS_ITEM_SINGLE && is_composing(items[i].lo);
         i++) {
+      grx_work(low->ir->work, 1);
       result = grx_arena_append(&points, &items[i].lo, NULL);
     }
     if (result == GRX_OK) {
@@ -4782,7 +4866,7 @@ static GRX_Result lower_marked_collection(
     scalar.flags &= ~(uint32_t)GRX_NODE_NEGATED;
   }
   GRX_CharClass cls;
-  grx_charclass_init(&cls, low->ir->allocator);
+  grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
   GRX_Result result = evaluate_class(low, &scalar, &cls);
   uint32_t index = GRX_INDEX_NONE;
   if (result == GRX_OK) {
@@ -4811,6 +4895,7 @@ static GRX_Result lower_marked_collection(
   for (size_t i = 1; result == GRX_OK && i < node->b &&
       items[i].kind == GRX_CLASS_ITEM_SINGLE && is_composing(items[i].lo);
       i++) {
+    grx_work(low->ir->work, 1);
     uint32_t mark = GRX_INDEX_NONE;
     result = lower_codepoint(low, items[i].lo, node, &mark);
     if (result == GRX_OK) {
@@ -4849,7 +4934,7 @@ static GRX_Result lower_node(
         return lower_class_set(low, node, out_node);
       }
       GRX_CharClass cls;
-      grx_charclass_init(&cls, low->ir->allocator);
+      grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
       GRX_Result result = evaluate_class(low, node, &cls);
       uint32_t class_index = GRX_INDEX_NONE;
       if (result == GRX_OK) {
@@ -5005,6 +5090,9 @@ static GRX_Result lower_node(
       // says nothing about the numbering they shared, and a reference to one
       // of those numbers is the thing analysis cannot measure.
       for (uint32_t i = first; i < (uint32_t)low->ir->nodes.count; i++) {
+        if (grx_work(low->ir->work, 1) != GRX_OK) {
+          break;
+        }
         GRX_IRNode * inner = grx_ir_node(low->ir, i);
         if (inner && inner->kind == GRX_IR_CAPTURE) {
           inner->flags |= GRX_IR_BRANCH_RESET;
@@ -5031,7 +5119,7 @@ static GRX_Result lower_node(
         return lower_class_set(low, node, out_node);
       }
       GRX_CharClass cls;
-      grx_charclass_init(&cls, low->ir->allocator);
+      grx_charclass_init(&cls, low->ir->allocator, low->ir->work);
       GRX_Result result = evaluate_class_expression(low, node, &cls);
       uint32_t class_index = GRX_INDEX_NONE;
       if (result == GRX_OK) {
@@ -5067,6 +5155,9 @@ static GRX_Result lower_scalar_frontiers(Lowering * low) {
     return storage_failed(low, result, NULL);
   memset(scopes.data, 0, (size_t)low->frontier_scopes + 1);
   for (size_t i = 0; i < low->ir->nodes.count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_IRNode * node = grx_ir_node(low->ir, (uint32_t)i);
     uint8_t * flags = (uint8_t *)scopes.data + node->scope;
     if (node->flags & GRX_IR_SCALAR_LITERAL)
@@ -5080,6 +5171,9 @@ static GRX_Result lower_scalar_frontiers(Lowering * low) {
   low->ir->flags &=
       ~(uint32_t)(GRX_PROGRAM_SCALAR_FRONTIER | GRX_PROGRAM_REPORT_COMPOSING);
   for (size_t i = 0; i < low->ir->nodes.count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     GRX_IRNode * node = grx_ir_node(low->ir, (uint32_t)i);
     if (node->kind == GRX_IR_BACKREF &&
         (low->ir->flags & GRX_PROGRAM_LOOK_CONTEXT))
@@ -5115,6 +5209,7 @@ static GRX_Result terminal_candidate_start(Lowering * low, int * wanted) {
   GRX_Result result = grx_arena_append(&stack, &root, NULL);
   *wanted = 0;
   while (result == GRX_OK && stack.count && !*wanted) {
+    grx_work(low->ir->work, 1);
     uint32_t index = *GRX_ARENA_AT(uint32_t, &stack, stack.count - 1);
     stack.count--;
     const GRX_Node * node = grx_pattern_node(low->pattern, index);
@@ -5139,6 +5234,7 @@ static GRX_Result terminal_candidate_start(Lowering * low, int * wanted) {
       for (uint32_t child = node->first_child;
           result == GRX_OK && child != GRX_INDEX_NONE;
           child = grx_pattern_node(low->pattern, child)->next_sibling) {
+        grx_work(low->ir->work, 1);
         result = grx_arena_append(&stack, &child, NULL);
       }
     }
@@ -5172,6 +5268,7 @@ static GRX_Result lower_terminal_candidate(Lowering * low, uint32_t root) {
   int has_terminal = 0;
   int optimize_start = 0;
   while (result == GRX_OK && stack.count) {
+    grx_work(low->ir->work, 1);
     TerminalFrame frame = *GRX_ARENA_AT(TerminalFrame, &stack, stack.count - 1);
     stack.count--;
     const GRX_IRNode * node = grx_ir_node(low->ir, frame.node);
@@ -5186,6 +5283,7 @@ static GRX_Result lower_terminal_candidate(Lowering * low, uint32_t root) {
     for (uint32_t child = node->first_child;
         result == GRX_OK && child != GRX_INDEX_NONE;
         child = grx_ir_node(low->ir, child)->next_sibling) {
+      grx_work(low->ir->work, 1);
       TerminalFrame descend = {child, optional};
       result = grx_arena_append(&stack, &descend, NULL);
     }
@@ -5204,6 +5302,7 @@ static GRX_Result lower_terminal_candidate(Lowering * low, uint32_t root) {
     index = GRX_INDEX_NONE;
   }
   while (result == GRX_OK && index != GRX_INDEX_NONE) {
+    grx_work(low->ir->work, 1);
     const GRX_Node * node = grx_pattern_node(low->pattern, index);
     int numeric = (node->flags & GRX_NODE_NUMERIC) != 0;
     if (node->kind != GRX_NODE_LITERAL || numeric) {
@@ -5220,6 +5319,7 @@ static GRX_Result lower_terminal_candidate(Lowering * low, uint32_t root) {
       const uint32_t * points =
           GRX_ARENA_AT(const uint32_t, &low->pattern->literals, node->a);
       for (size_t i = 0; result == GRX_OK && i < node->b; i++) {
+        grx_work(low->ir->work, 1);
         // Standalone composing atoms do not start a required lexical run.
         if (!run.count && is_composing(points[i])) {
           continue;
@@ -5227,6 +5327,7 @@ static GRX_Result lower_terminal_candidate(Lowering * low, uint32_t root) {
         char bytes[4];
         size_t width = grx_unicode_utf8_encode(points[i], bytes, 0);
         for (size_t j = 0; result == GRX_OK && j < width; j++) {
+          grx_work(low->ir->work, 1);
           result = grx_arena_append(&run, &bytes[j], NULL);
         }
       }
@@ -5282,6 +5383,9 @@ static GRX_Result capture_frontier_dependencies(Lowering * low) {
   for (size_t i = 0; i < count + groups; i++)
     parents[i] = GRX_INDEX_NONE;
   for (size_t i = 0; i < count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_IRNode * node = grx_ir_node(low->ir, (uint32_t)i);
     if (node->kind == GRX_IR_CAPTURE && node->a < groups)
       captures[node->a] = (uint32_t)i;
@@ -5290,19 +5394,27 @@ static GRX_Result capture_frontier_dependencies(Lowering * low) {
       parents[child] = (uint32_t)i;
   }
   for (size_t i = 0; i < count; i++) {
+    if (grx_work(low->ir->work, 1) != GRX_OK) {
+      break;
+    }
     const GRX_IRNode * read = grx_ir_node(low->ir, (uint32_t)i);
     if (read->kind != GRX_IR_BACKREF || read->a >= groups ||
         captures[read->a] == GRX_INDEX_NONE)
       continue;
     int assertion = 0;
-    for (uint32_t at = parents[i]; at != GRX_INDEX_NONE; at = parents[at])
+    for (uint32_t at = parents[i]; at != GRX_INDEX_NONE; at = parents[at]) {
+      grx_work(low->ir->work, 1);
       if (grx_ir_node(low->ir, at)->kind == GRX_IR_LOOK)
         assertion = 1;
+    }
     if (!assertion)
       continue;
     uint32_t child = captures[read->a];
     for (uint32_t at = parents[child]; at != GRX_INDEX_NONE;
         child = at, at = parents[at]) {
+      if (grx_work(low->ir->work, 1) != GRX_OK) {
+        break;
+      }
       const GRX_IRNode * alternate = grx_ir_node(low->ir, at);
       if (alternate->kind != GRX_IR_ALTERNATE ||
           !(alternate->flags & GRX_IR_SOURCE_ALTERNATE))
@@ -5366,6 +5478,7 @@ GRX_Result grx_lower_pattern(const GRX_Pattern * pattern,
     return grx_error_set(
         out_error, result, GRX_DIAG_OUT_OF_MEMORY, GRX_NPOS, 0);
   }
+  grx_ir_charge(low.ir, pattern->work);
 
   // What each dialect allows a lookbehind body to vary by.
   //

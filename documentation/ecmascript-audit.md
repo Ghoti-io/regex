@@ -9,7 +9,7 @@ deviations chosen for a caller whose strings are UTF-8. A JavaScript engine is
 a different caller: its strings are sequences of UTF-16 code units, and it has
 no latitude about answers. It compiles with `GRX_OPT_UTF16` and matches with
 `run.h`, which has none of those deviations. What the audit found missing for
-it has been built since, but for one entry, ES-14.
+it has been built since.
 
 ## 1. The edition
 
@@ -57,7 +57,7 @@ where an engine and it differ. All three engines were run; none was read.
 | Subject encoding and lone surrogates | UTF-16 and Latin-1 in `run.h`, a lone surrogate being a character like any other in both modes. `exec.h` takes UTF-8, and WTF-8 with `u` or `v`: ES-01 to ES-04 |
 | A budget with a distinct result | `grx_run_step()` does at most the work it is given and says `GRX_RUN_MORE`; the next step goes on from there, and the answer and the total do not depend on the sizes of the steps. `GRX_Limits::max_steps` ends a search with `GRX_ERR_LIMIT`, and `grx_match_error()` says which limit |
 | Static bounds | Told from an exhausted budget by when they are reported (at compile) and by their own `GRX_Diag`. The result code is `GRX_ERR_LIMIT` for both |
-| Interrupt | A match, between any two steps. ES-14 for a compile |
+| Interrupt | A match, between any two steps. A compile, whenever its `GRX_CompilePoll` is called; that ends it, and it cannot be suspended ([design.md](design.md) section 3.8) |
 
 One point where this library and SpiderMonkey follow the text and V8 and
 JavaScriptCore do not: `/\B/u` on `"0"`, an astral character and `"B"` has no
@@ -80,12 +80,7 @@ three.
 
 ## 4. Gaps
 
-One is open. Its test fails when a hook arrives:
-`tests/unit/test_ecmascript_gaps.cpp`.
-
-| Id | Gap | Clause | Example |
-| --- | --- | --- | --- |
-| ES-14 | A compile cannot be polled or interrupted | - | `grx_regex_compile_text()` takes no hook. What bounds it is `GRX_Limits`: the length of the pattern, the nodes and the instructions |
+None is open.
 
 ### 4.1 What the UTF-8 entry points answer differently
 
@@ -117,17 +112,23 @@ ES-08, ES-09 and ES-10 were wrong answers under any caller and are fixed: a
 backreference under `i` now compares by the folding in force where it stands,
 and a repetition count is read whole, however long, and refused when it is
 past a limit. ES-15 was that no edition or feature could be asked for; section
-1 is how one is. Their cases are ordinary tests (`tests/unit/test_exec.cpp`,
-`tests/unit/test_limits.cpp`, `tests/unit/test_text.cpp`) and their ids are not
-reused.
+1 is how one is. ES-14 was that a compile could not be interrupted, and one can
+be long: 64 KB of pattern inside the default limits took eight seconds.
+`grx_regex_compile_polled()` asks its caller as it goes. Their cases are
+ordinary tests (`tests/unit/test_exec.cpp`, `tests/unit/test_limits.cpp`,
+`tests/unit/test_text.cpp`, `tests/unit/test_polled_compile.cpp`) and their ids
+are not reused.
 
 ## 5. What a JavaScript host does
 
 - Remove `g` and `y` before `grx_options_parse()`. `lastIndex` goes to
   `grx_run_start()` with `GRX_RUN_ANCHORED` for `y`, and
   `grx_regex_next_index()` moves it past an empty match.
-- Compile with `grx_regex_compile_text()` and `GRX_OPT_UTF16`, naming the
-  edition it is written to.
+- Compile with `grx_regex_compile_polled()` and `GRX_OPT_UTF16`, naming the
+  edition it is written to, and end from the hook a compile that has gone on
+  too long. `grx_pattern_parse_polled()` is for a literal whose errors are
+  wanted before it is run. Either needs the native stack that
+  `GRX_COMPILE_STACK_BASE` and `GRX_COMPILE_STACK_PER_LEVEL` say.
 - Pass a string's units as they are, UTF-16 or Latin-1. A step takes them again,
   so a string may move or change width between steps.
 - Choose `GRX_Limits`. The defaults refuse valid patterns, `/a{100000}/`

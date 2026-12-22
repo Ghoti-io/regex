@@ -56,6 +56,20 @@ extern "C" {
 typedef struct GRX_Regex GRX_Regex;
 
 /**
+ * Native stack a parse or a compile may use, whatever the pattern: this much,
+ * and GRX_COMPILE_STACK_PER_LEVEL for each level the pattern may nest, which
+ * is GRX_Limits::max_nesting_depth.
+ *
+ * Reading a pattern and lowering it recurse where the pattern nests, and
+ * nothing else about a compile does. A caller with little stack checks that
+ * there is this much, or lowers the limit. For the library as it is built for
+ * release, with room to spare; a sanitizer's frames are larger.
+ */
+#define GRX_COMPILE_STACK_BASE 32768u
+/** See GRX_COMPILE_STACK_BASE. */
+#define GRX_COMPILE_STACK_PER_LEVEL 1536u
+
+/**
  * @brief Compile a NUL-terminated pattern using the default limits and
  * allocator.
  *
@@ -113,6 +127,33 @@ GRX_API GRX_Result grx_regex_compile_text(const GRX_TextView * pattern,
     GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
     const GRX_Limits * limits, const GRX_Allocator * allocator,
     GRX_Error * out_error, GRX_Regex ** out_regex);
+
+/**
+ * @brief grx_regex_compile_text(), asking as it goes whether to stop.
+ *
+ * `poll` is called through the whole of it, the parse included, with one
+ * count from beginning to end. Once it has said to stop, what was built is
+ * released and the call returns.
+ *
+ * @param pattern The pattern text. NULL is invalid.
+ * @param syntax The dialect to read it in.
+ * @param options @ref GRX_Option bits, or GRX_OPT_NONE.
+ * @param dialect Which edition and features. NULL is the newest edition.
+ * @param limits Caps to apply. NULL uses grx_limits_default().
+ * @param allocator Allocator for the regex. NULL uses the default.
+ * @param poll Whom to ask. NULL asks nobody.
+ * @param out_work Receives the work done, whatever the result. Optional.
+ * @param out_error Receives the failure position, in units of `pattern`, and
+ *   the message. Optional.
+ * @param out_regex Receives the compiled regex on success.
+ * @return As grx_regex_compile_text(), and with the same regex; or
+ *   GRX_ERR_LIMIT with GRX_DIAG_COMPILE_STOPPED when `poll` said to stop.
+ */
+GRX_API GRX_Result grx_regex_compile_polled(const GRX_TextView * pattern,
+    GRX_Syntax syntax, uint32_t options, const GRX_DialectOptions * dialect,
+    const GRX_Limits * limits, const GRX_Allocator * allocator,
+    const GRX_CompilePoll * poll, uint64_t * out_work, GRX_Error * out_error,
+    GRX_Regex ** out_regex);
 
 /**
  * @brief Compile an already-parsed pattern.

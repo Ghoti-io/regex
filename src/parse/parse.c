@@ -50,6 +50,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "../core/work_internal.h"
 #include "../core/core_internal.h"
 #include "../unicode/unicode_internal.h"
 #include "parse_internal.h"
@@ -513,6 +514,9 @@ static void prescan(GRX_Parser * parser) {
   const int escaped = parser->spec.escaped_specials != 0;
 
   for (size_t i = 0; i < parser->length; i++) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      break;
+    }
     char c = parser->text[i];
     if (c == '\\') {
       if (escaped && !in_class && i + 1 < parser->length
@@ -833,6 +837,9 @@ static GRX_Result parse_quantifier(
     const GRX_Node * link = grx_pattern_node(parser->pattern, *node);
     while (link && link->kind == GRX_NODE_REPEAT
         && chain <= parser->limits->max_nesting_depth) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       chain++;
       link = grx_pattern_node(parser->pattern, link->first_child);
     }
@@ -1104,6 +1111,9 @@ static GRX_Result parse_term(GRX_Parser * parser, uint32_t * out_node) {
   // would change what the engines see for a construct the reference ignores.
   if (parser->spec.brace_quantifier_after_quantifier_ignored) {
     while (!in_quote(parser) && at_operator(parser, '{')) {
+      if (grx_work(parser->work, 1) != GRX_OK) {
+        return GRX_ERR_LIMIT;
+      }
       size_t brace = parser->position;
       parser->position += operator_width(parser, '{');
       GRX_Quantifier dropped = {0, GRX_REPEAT_INF, 0, GRX_REPEAT_GREEDY, 0, 0};
@@ -1146,6 +1156,9 @@ static GRX_Result parse_term(GRX_Parser * parser, uint32_t * out_node) {
   // parse_quantifier only reports one applied when it read one - so the
   // loop is bounded by the pattern.
   for (;;) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     int more = 0;
     result = parse_quantifier(parser, out_node, &more);
     if (result != GRX_OK) {
@@ -1171,6 +1184,9 @@ static GRX_Result read_concatenation(
   size_t count = 0;
 
   for (;;) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     GRX_Result skipped = skip_ignorable(parser);
     if (skipped != GRX_OK) {
       return skipped;
@@ -1275,6 +1291,9 @@ static GRX_Result parse_branch(GRX_Parser * parser, uint32_t * out_node) {
 
   uint32_t previous = *out_node;
   while (eat_operator(parser, '&')) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     // Everything but the last concatenation becomes an assertion. Done a
     // step behind the loop because which one is last is not known until the
     // `\&` that is not there.
@@ -1359,6 +1378,9 @@ GRX_Result grx_parse_alternation(GRX_Parser * parser, uint32_t * out_node) {
   }
 
   while (eat_operator(parser, '|')) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     if (parser->limits->max_nesting_depth
         && parser->depth + 1 > parser->limits->max_nesting_depth) {
       return grx_parse_fail(
@@ -1401,6 +1423,9 @@ static GRX_Result parse_as_literal(GRX_Parser * parser) {
   literal->b = 0;
 
   while (!grx_parse_at_end(parser)) {
+    if (grx_work(parser->work, 1) != GRX_OK) {
+      return GRX_ERR_LIMIT;
+    }
     uint32_t codepoint = 0;
     result = grx_parse_take(parser, &codepoint);
     if (result != GRX_OK) {
@@ -1419,7 +1444,7 @@ static GRX_Result parse_as_literal(GRX_Parser * parser) {
 
 GRX_Result grx_parse_pattern(const char * pattern, size_t length,
     GRX_Syntax syntax, uint32_t options, const GRX_Limits * limits,
-    const GRX_Allocator * allocator, GRX_Error * out_error,
+    const GRX_Allocator * allocator, GRX_Work * work, GRX_Error * out_error,
     GRX_Pattern ** out_pattern) {
   if (!out_pattern || (!pattern && length) || !limits || !allocator) {
     return GRX_ERR_INVALID;
@@ -1448,6 +1473,7 @@ GRX_Result grx_parse_pattern(const char * pattern, size_t length,
     .frontend = frontend,
     .options = options,
     .limits = limits,
+    .work = work,
     .pattern = NULL,
     .error = out_error,
     .depth = 0,
@@ -1508,6 +1534,7 @@ GRX_Result grx_parse_pattern(const char * pattern, size_t length,
   }
   // The length of the text, not of anything it parsed to. See the field.
   parser.pattern->text_length = length;
+  grx_pattern_charge(parser.pattern, work);
 
   prescan(&parser);
   if (limits->max_captures && parser.group_count > limits->max_captures) {

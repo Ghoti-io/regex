@@ -257,6 +257,9 @@ typedef enum {
   /** GRX_DialectOptions asked for a feature the dialect does not have. */
   GRX_DIAG_FEATURE_NOT_SUPPORTED,
 
+  /** A @ref GRX_CompilePoll said to stop. GRX_ERR_LIMIT. */
+  GRX_DIAG_COMPILE_STOPPED,
+
   GRX_DIAG_COUNT ///< Closes the enum; not a diagnostic.
 } GRX_Diag;
 
