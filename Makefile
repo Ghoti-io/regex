@@ -3065,12 +3065,13 @@ endef
 $(eval $(call fuzz-rule,fuzz_pattern,pattern))
 $(eval $(call fuzz-rule,fuzz_subject,subject))
 $(eval $(call fuzz-rule,fuzz_crossengine,crossengine))
+$(eval $(call fuzz-rule,fuzz_run,run))
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
-fuzz: fuzz-run-pattern fuzz-run-subject fuzz-run-crossengine
+fuzz: fuzz-run-pattern fuzz-run-subject fuzz-run-crossengine fuzz-run-run
 
 fuzz-long: ## Run every fuzzer at full length for $(FUZZ_TIME) seconds each
-fuzz-long: fuzz-long-pattern fuzz-long-subject fuzz-long-crossengine
+fuzz-long: fuzz-long-pattern fuzz-long-subject fuzz-long-crossengine fuzz-long-run
 
 fuzz-clean: ## Remove the fuzz build (keeps the corpus)
 	-@rm -rf $(FUZZ_DIR)

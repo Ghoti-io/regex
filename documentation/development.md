@@ -306,7 +306,7 @@ first byte of each input selects the dialect, the options and the limits, so
 that every syntax and the capped paths are reachable rather than only the
 defaults in one dialect. Keep that convention when adding a harness.
 
-Three harnesses, and the split between them is the point:
+Four harnesses, and the split between them is the point:
 
 - `fuzz_pattern` fuzzes the **pattern**, which finds parser and compiler
   defects.
@@ -318,6 +318,14 @@ Three harnesses, and the split between them is the point:
   aborts when two of them disagree. Its array is `GRX_ENGINE_COUNT` long
   rather than however many engines there were when it was written, which is
   how the lazy DFA came to be absent from it for the whole of WP-41.
+- `fuzz_run` holds the code-unit engine and the polled compile to what they
+  promise: that cutting the work up changes nothing. The library is its own
+  reference.
+
+A seed is a file named `*.seed` under `tests/fuzz/corpus/<harness>/`, and
+`tests/unit/test_fuzz_replay.cpp` runs those of `fuzz_pattern` and `fuzz_run`
+through their harness in `make test`, without a fuzzer. An input a campaign
+finds becomes one.
 
 Keep the budgets small in a harness that runs a subject. `max_steps` defaults
 to ten million, and `fuzz_subject` runs every input four ways; with the

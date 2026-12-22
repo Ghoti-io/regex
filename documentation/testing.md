@@ -2777,7 +2777,7 @@ absent.
 
 ## 8. Fuzzing
 
-Three harnesses, all under `tests/fuzz/`, all built per the suite's
+Four harnesses, all under `tests/fuzz/`, all built per the suite's
 convention (`-fsanitize=fuzzer,address,undefined`, the library rebuilt
 instrumented):
 
@@ -2786,9 +2786,10 @@ instrumented):
 | `fuzz_pattern` (exists) | - | pattern, dialect and limits via the options byte | parse, compile, dump, one search: no crash, no leak, limits honoured |
 | `fuzz_subject` | a pattern chosen from the corpus by the options byte | subject | every eligible engine: no crash; `GRX_ERR_LIMIT` only when a limit is set below the structural bound |
 | `fuzz_crossengine` | - | pattern and subject, split by a length byte | all eligible engines run; **abort on any disagreement in spans** |
+| `fuzz_run` | - | pattern and subject in UTF-16, options, step size, polling interval, offset | **abort** when a search in steps, or over Latin-1, differs from the whole one in its answer, spans or work; when a polled compile differs in its result, error or work; when a stopped one leaves something |
 
 **The options byte, as each harness actually reads it.** Each is documented
-at its own use and repeated here because the three differ and a reader
+at its own use and repeated here because they differ and a reader
 comparing them should not have to open three files.
 
 - `fuzz_pattern`: bits 0-2 choose whether to pick an arbitrary dialect, which
@@ -2824,6 +2825,22 @@ comparing them should not have to open three files.
 - `fuzz_crossengine`: bits 0-2 are `CASELESS`, `MULTILINE` and `DOTALL`; bits
   3-4 together select `v`, so one input in four reads the UnicodeSets
   grammar.
+- `fuzz_run` has five bytes before the pattern, listed at the top of the
+  harness: a step size and a polling interval have to come from the input,
+  because what is looked for is a state that is lost at one place only.
+
+**The seeds are run by `make test`.** `tests/unit/test_fuzz_replay.cpp` compiles
+the harnesses of `fuzz_pattern` and `fuzz_run` with the ordinary compiler and
+passes them every `*.seed` they have. Seen to fail on three planted defects, one
+at a time: a search that looks ahead where a step ends rather than at its total,
+one charged more for looking over Latin-1 than over UTF-16, and an arena that
+charges for its growth when it is polled and not when it is only counted.
+
+What neither they nor `tests/unit/test_polled_compile.cpp` can see is a loop in
+the compiler that charges nothing. A total has no gap in it where one is
+missing; only a clock read at each question shows it. The figures in
+[design.md](design.md) section 3.8 were taken that way, over every pattern known
+to be long, and a new pass wants the same measurement.
 
 **How long an input, and why that is a second question.** libFuzzer's
 default `-max_len` is 4096 and nothing overrode it, so until `FUZZ_MAX_LEN`

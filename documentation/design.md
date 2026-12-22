@@ -1374,7 +1374,7 @@ tests/unit/            one file per module, as scaffolded
 tests/conformance/     the vector runner and the cross-engine check
 tests/data/vectors/    <dialect>/*.rxt - generated from oracles, committed
 tests/data/redos/      known pathological pattern/subject pairs
-tests/fuzz/            fuzz_pattern fuzz_subject fuzz_crossengine
+tests/fuzz/            fuzz_pattern fuzz_subject fuzz_crossengine fuzz_run
 tools/unicode/         the table generator and the check script
 tools/oracle/          one driver per oracle, and the probe suite
 ```

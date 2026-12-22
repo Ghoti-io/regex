@@ -182,7 +182,7 @@ make -C libs/regex test PREFIX="$PWD/.local"
 | `make examples` | The programs under `examples/` |
 | `make check-oracles` | Differentials against pinned reference engines, in containers |
 | `make oracle-version` | Print which reference would answer |
-| `make fuzz` | Pattern, subject, and cross-engine harnesses |
+| `make fuzz` | Pattern, subject, cross-engine, and stepped-search harnesses |
 | `make docs` | The Doxygen manual, into `./docs` |
 
 ## The API
