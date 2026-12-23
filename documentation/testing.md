@@ -1312,13 +1312,13 @@ unchecked; but the generated rows are a generator's idea of a pattern and the
 `.rxt` corpus is what a reference implementation was actually asked about, and
 the DFA had never been shown one.
 
-Both hold it as of 2026-09-29. **466 of the 87,215 vectors are answered by the
+Both hold it. **466 of the 113,839 vectors are answered by the
 DFA** - 177 `gnu-ere`, 168 `posix-ere`, 63 `gnu-bre` and 58 `posix-bre` - and
 that is every leftmost-longest record in the corpus, the DFA merging paths into
 a state set and so being refused wherever the extent depends on the order the
 arms were written in. The number is printed on the conformance line beside the
 excluded count, and `EXPECT_GT(total.dfa_rows, 0u)` fails the suite when it
-reaches zero: 87,215 passes with an engine that answered none of them is the
+reaches zero: 113,834 passes with an engine that answered none of them is the
 one green result this runner must not give. The count is of rows the DFA
 *answered* and not of rows it was asked about, because `GRX_ENGINE_DFA`
 resolves to the Pike VM for a request it cannot serve, and "we asked for four"
@@ -2955,7 +2955,7 @@ when the gate changes:
 | `check-aliasing` | `EXTRA_CFLAGS=-Wstrict-aliasing=3`, a later explicit level | non-zero, naming the effective level |
 | `check-aliasing` | `CC=clang`, which implements no such diagnostic | non-zero, naming the compiler rather than the flags |
 | `check-oracle-vim` | widen one of vim's eleven named classes by a single code point - `\s` to include the line break | non-zero; the run reports the rows where the two now differ |
-| `Conformance.EveryVectorAgreesWithItsOracle` | the lazy DFA dropped from the engine list | non-zero, "no vector was answered by the lazy DFA" - and all 87,215 still pass, which is the point |
+| `Conformance.EveryVectorAgreesWithItsOracle` | the lazy DFA dropped from the engine list | non-zero, "no vector was answered by the lazy DFA" - and every vector still passes, which is the point |
 | `Compile.AConditionalWithNoElseIsAnAlternativeOfLengthZero` | the non-assertion conditional routed back to the alternation stages, which is the defect as it stood | non-zero, `min_length` 5 against 4 and `can_match_empty` false against true; the two-branch control rows keep passing |
 | `Match.AWindowShorterThanTheShortestMatchCostsNoEngineAtAll` | the length prefilter's condition forced false | non-zero, `GRX_ERR_LIMIT` where `GRX_OK` is expected and 2 steps where 0 is |
 | `check-oracle-units` | an empty match at an index inside a pair, with `u`, left ending where its character begins | non-zero; 446 of 60,000 rows disagree, and 289 more pass the ceiling on rows set aside |

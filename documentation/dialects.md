@@ -23,11 +23,11 @@ implemented parser and operations, with its completion evidence tracked in
 | **ECMAScript**, **PCRE2**, **Perl**, **Python**, **Vim**, **POSIX BRE/ERE**, **GNU BRE/ERE** | Implemented. Each has an oracle on this machine. |
 | **RE2**, **Rust** | Implemented, WP-34 and WP-35. Each has a pinned oracle: Go 1.25.14's `regexp` and the `regex` crate 1.13.1. They are the two dialects where a *refusal* is the guarantee - no backreference, no lookaround, so a pattern accepted here is one `GRX_ENGINE_PIKE` will run. |
 | **I-Regexp** (RFC 9485) | Implemented. The only one whose references are not implementations *of it*: an ABNF is the authority, and two programs answer its two halves (§10). |
-| **Java** | JDK 25.0.4.1+1 syntax, matching, iteration, replacement and split are implemented. The committed 136-vector corpus passes; this is a bounded result, not complete Java conformance. JDK 27+35 observations are separate. |
-| **.NET** | Syntax, class subtraction, matching, the replacement grammar and splitting implemented against the pinned .NET 10.0.13 (WP-32), each cell measured through `tools/oracle/dotnet_probe.py`. Balancing groups are refused and deferred; astral subjects carry the §6 deviations. Not complete .NET conformance: the committed evidence is the probe's 179 pinned answers and the unit tests, with no differential or corpus yet. |
+| **Java** | JDK 25.0.4.1+1 syntax, matching, iteration, replacement and split are implemented. The committed 413-vector corpus passes; this is a bounded result, not complete Java conformance. JDK 27+35 observations are separate. |
+| **.NET** | Syntax, class subtraction, matching, the replacement grammar and splitting implemented against the pinned .NET 10.0.13 (WP-32), each cell measured through `tools/oracle/dotnet_probe.py`. Balancing groups are refused and deferred; astral subjects carry the §6 deviations. Not complete .NET conformance: the committed evidence is the probe's pinned answers, the unit tests, the generated differentials and 523 vectors, of which 518 pass. |
 | Ruby, Tcl, Emacs, RE/flex | Not implemented. Selecting one is `GRX_ERR_UNSUPPORTED` with `GRX_DIAG_DIALECT_NOT_IMPLEMENTED`, never a silent fallback to another dialect. |
 
-A pattern accepted under `GRX_SYNTAX_RE2`, once that dialect exists, is one
+A pattern accepted under `GRX_SYNTAX_RE2` is one
 the linear engine is guaranteed to run. RE2 and Rust are deliberate subsets
 of the dialects above; **RE/flex** is the same guarantee arrived at from the
 other side, a lexer generator's DFA that never had a backtracker to give up
@@ -296,7 +296,7 @@ both with `make check-oracle-java`. The
 Java cells in §§5.5, 5.6, 5.8, 5.9, 5.12, 5.13, 5.19, 5.21 and 5.23 have
 specific measured examples there. The generated live differentials add
 syntax, match, search, replacement and split combinations, while the
-committed conformance denominator remains 136. A result for one character,
+committed conformance denominator is 413. A result for one character,
 flag combination or subject does not settle a whole Unicode set or all
 split limits. [§6](#6-deviations) names the known support limits.
 

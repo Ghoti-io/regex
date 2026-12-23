@@ -215,7 +215,7 @@ engines; limits enforced; `text` validates `pattern` and
 `patternProperties`; conformance rate published; fuzz soak clean.
 
 Four of the six are done. `text` validates both keywords through this
-library as of WP-11, all three engines are built and limits are measured and
+library as of WP-11, all four engines are built and limits are measured and
 enforced. Two remain, and they are the two that are claims about *numbers*
 rather than about features: the conformance rate is published over this
 library's own generated corpora and against Node, not over test262, which is
@@ -412,7 +412,7 @@ They were the rate on the day WP-25 landed, written in the past tense of a
 work package and then read as the present state of the library: `git log -p`
 on `tests/data/vectors/known-gaps.txt` shows twelve distinct `gnu-*` and
 `posix-*` entries added over its history and every one of them since removed,
-so that all thirteen entries in it today are `perl`'s. A rate published in a
+and none of the entries in it today is a `gnu-*` or `posix-*` one. A rate published in a
 work package is a rate nobody re-derives, which is why
 README.md carries the table now and `make test` prints it on
 every run - the figure and the command that produces it in the same place.
@@ -974,13 +974,12 @@ different rule.
   backslash", and a dialect may instead not *have* the operator: `^` and `$`
   are ordinary characters here. The hook's contract now names both reasons.
 
-**What is not built is the oracle**, and so there are no conformance vectors:
-this is the only implemented dialect measured against a document rather than
-against a reference this machine can run, which is the weakest arrangement in
-the suite. §10.4 of [dialects.md](dialects.md) names the two that would fix
-it - a published checking implementation for the syntax half, any XSD engine
-for the semantic half, §5.2 making the mapping an identity - and until one is
-pinned `tests/unit/test_iregexp.cpp` is the whole of the evidence.
+**Two pinned references answer for it**, since no program implements I-Regexp
+as its own dialect: iregexp-check for the syntax half, and libxml2's XSD engine
+for the matching half, RFC 9485 §5.2 making the mapping an identity. They
+supply the 30,015 committed vectors in `tests/data/vectors/iregexp/`. The
+unanchored search has no reference, so `tests/unit/test_iregexp.cpp` states
+that rule. §10.4 of [dialects.md](dialects.md) has the details.
 
 ### Phase 8: performance and translation
 
@@ -1058,13 +1057,13 @@ the one population made of patterns a reference implementation was actually
 asked about rather than ones a generator invented, and the DFA had never seen
 one.
 
-Both now hold it, as of 2026-09-29. **466 of the 87,215 vectors are answered
+Both now hold it. **466 of the 113,839 vectors are answered
 by the lazy DFA** - 177 `gnu-ere`, 168 `posix-ere`, 63 `gnu-bre`, 58
 `posix-bre` - and that is the whole of the leftmost-longest corpus, every
 other dialect preferring leftmost-first and coming back
 `GRX_ERR_UNSUPPORTED`. The count is printed on the conformance line beside the
 excluded count and for the same reason, and `EXPECT_GT(total.dfa_rows, 0u)`
-fails the suite if it ever reaches zero: 87,215 passes and an engine that
+fails the suite if it ever reaches zero: 113,834 passes and an engine that
 answered none of them is a result this file must not report as clean. The
 fuzzer's array is sized by `GRX_ENGINE_COUNT` now rather than by however many
 engines there were on the day it was written.
@@ -1199,7 +1198,7 @@ Temurin **27+35** at
 `sha256:b7b0b087469d150264d36ef6d50bb56840e7e50e3cbc691df0702167bd2c66e6`
 is a forward comparison, not a second baseline. The primary auditable
 records are the committed cases and expected answers in
-`tests/data/probe/java25.json`, `java27.json` and the 136 records in
+`tests/data/probe/java25.json`, `java27.json` and the 413 records in
 `tests/data/vectors/java/`, the exact image pins in
 `tools/oracle/containers/IMAGES`, and the result counts below. From a
 checkout with installed dependencies and required oracle images, replay the
@@ -1211,7 +1210,7 @@ records and generated comparisons with
 | --- | --- |
 | 1. Profile values sourced, no `probe` cell | **Met for the profile table; the sets around it are still examples.** Audited field by field on 2026-10-20: `GRX_Profile` has 41 fields, Java's entry assigns 19, and each of the 22 defaulted ones was given a case whose answer *changes* if the value were different, asked of JDK 25. 28 of 29 confirmed the default and one did not - `(?U)\p{Graph}` matches U+E000 there and this library said no, because `posix_graph_takes_private_use` had been left at the value for a dialect with no reference on this machine. Fixed. All 36 rows are pinned in `java_probe.py`'s `profile` area on both pins, so the table's values are now a gate rather than a reading. What this does *not* certify: the Unicode sets behind `\p{...}`, every flag interaction, lookbehind bounds and split limits are still measured by examples, not swept - `check-wide-classes` covers the fifteen POSIX names a code point at a time, and nothing covers the property names that way. |
 | 2. Hooks and rule tests | **Met for the profile, by mutation, with six fields named as unreachable.** Every field was set to a different legal value in turn and the offline suite re-run: 22 of 40 failed something, and the 18 that did not were split by whether a Java pattern can observe the value at all. Twelve were observable and now have offline rows in `JavaProfile.EveryObservableProfileValueHasAnOfflineRowThatPinsIt`, each expectation a measured JDK answer; re-running the sweep catches all twelve, so **34 of 40** fields now have a test that fails when the value is wrong. The remaining six cannot be observed in Java, and the comment above that test names each one with its reason: `ascii_classes_fold_ascii`, `subject_is_text`, `submatch` and `word_boundary` are unreachable structurally - nothing in Java's grammar reaches the code that reads them (`word_boundary`, for instance, is read only when lowering `\<` and `\>`, which Java does not have; `\<a` there is the literal `<a`) - while `caseless_leaves_boundary_narrow` and `posix_case_classes_collapse_wide` are unobservable only while a sibling field holds its current value, which is a landmine rather than a gap and is written beside the test somebody changing the sibling will run. The frontend hooks, the template grammar and the split rule are outside this sweep and keep their own tests. |
-| 3. Oracle vectors and rate | **The reference's own corpus now passes at the published target.** Offline `make test` passes **136/136** committed Java vectors within 87,848 total. Beyond that bounded corpus, `make check-java-jdk-corpus` reads the JDK's own three test-case files (`openjdk/jdk25u` `jdk-25.0.4+1`, 860 cases) live and compares this library against the pinned oracle: **860/860 = 100.00%, with nothing excluded**. It was 756/759 of a corpus trimmed to what the transport could carry. The 101 cases holding an unpaired UTF-16 surrogate used to be unaskable - the JDK treats one as an ordinary `char` and answers, 62 matching and 39 not - and `GRX_OPT_WTF8` represents them, so all 860 are asked and this library reproduces that split; the last 3, the `{^InGreek}` rows, were the brace deviation and the parser gained Java's counted-closure rule on 2026-10-20. `EXCLUDED` in `tools/corpus/import_jdk_tests.py` is now empty, and its stale check - which reports a key this library agrees on as "AGREES NOW" rather than counting it away - is what emptied it. Those files are GPL-2.0-only with no Classpath exception, so the gate reads them where they lie and commits nothing. Live JDK 25 generated checks pass syntax **9/9**, match **106/106 auto**, search **52/52 auto**, replacement **55** comparable cases, and split **57** plus **8** invalid-limit rejections. Match excludes 3 `LITERAL`/`CANON_EQ` cases; search excludes 5 region/bounds and 1 split-pair case; replacement and split exclude 1 split-pair case each. None counts as a pass. What the JDK corpus found on its first run is in §6: twelve of Java's POSIX class names refused outright and three more compiling but matching wrongly. |
+| 3. Oracle vectors and rate | **The reference's own corpus now passes at the published target.** Offline `make test` passes **413/413** committed Java vectors. Beyond that bounded corpus, `make check-java-jdk-corpus` reads the JDK's own three test-case files (`openjdk/jdk25u` `jdk-25.0.4+1`, 860 cases) live and compares this library against the pinned oracle: **860/860 = 100.00%, with nothing excluded**. It was 756/759 of a corpus trimmed to what the transport could carry. The 101 cases holding an unpaired UTF-16 surrogate used to be unaskable - the JDK treats one as an ordinary `char` and answers, 62 matching and 39 not - and `GRX_OPT_WTF8` represents them, so all 860 are asked and this library reproduces that split; the last 3, the `{^InGreek}` rows, were the brace deviation and the parser gained Java's counted-closure rule on 2026-10-20. `EXCLUDED` in `tools/corpus/import_jdk_tests.py` is now empty, and its stale check - which reports a key this library agrees on as "AGREES NOW" rather than counting it away - is what emptied it. Those files are GPL-2.0-only with no Classpath exception, so the gate reads them where they lie and commits nothing. Live JDK 25 generated checks pass syntax **9/9**, match **106/106 auto**, search **52/52 auto**, replacement **55** comparable cases, and split **57** plus **8** invalid-limit rejections. Match excludes 3 `LITERAL`/`CANON_EQ` cases; search excludes 5 region/bounds and 1 split-pair case; replacement and split exclude 1 split-pair case each. None counts as a pass. What the JDK corpus found on its first run is in §6: twelve of Java's POSIX class names refused outright and three more compiling but matching wrongly. |
 | 4. Eight-hour selected pattern fuzz | **Met, on the second attempt.** The first run, in a capped private job on a larger build host, exited after 278,453 inputs with an ASan stack overflow: `evaluate_class_set()` in `src/ir/lower.c` took one stack frame per link of a left-associated `GRX_NODE_CLASS_OP` chain that `java_class_join()` built for an ordinary flat Java class. ECMAScript's `v` mode already appended operands to one flat node; the Java parser had reintroduced the chain. Fixed in `src/syntax/perl.c`, so a flat class of N atoms is N+1 nodes rather than 2N-1, and the three tests in `tests/unit/test_java.cpp` assert that count - they report 1023, 511 and 7 nodes against the unfixed parser. The qualifying run then ran clean on the fixed revision: `GRX_FUZZ_SYNTAX=java make fuzz-run-pattern FUZZ_TIME=28800` under an 8 GB cap in a private prefix, 2026-10-19T16:16:21Z to 2026-10-20T00:16:33Z, **28,801 seconds and 5,541,088 inputs, exit 0**, 29,967 new corpus units, slowest unit under a second, peak RSS 884 MB. No crash, slow-unit, OOM or timeout artifact, and no sanitizer or leak diagnostic anywhere in its 4 MB log. The revision fuzzed was the committed one with a clean tree, which is what makes it a run on the final implementation rather than near it. |
 | 5. Option alphabet and replacement grammar | **Met for the documented scope.** `grx_options_parse()` handles Java `idmsuxU`; the JDK 25 replacement differential passed its 55 comparable cases and focused invalid-template probes. The match differential separately excludes the JDK `Pattern.LITERAL` and `Pattern.CANON_EQ` modes as explained in `dialects.md` §6. |
 | 6. Runnable example | **Met.** `make examples PREFIX=$PREFIX` under capped GCC 16 built `examples/java_named.c`, and its checked run exited 0, printing Unicode text in a named capture with byte spans, a `${name}` replacement and a negative-limit Java split. Reproduce with the command in `README.md` §Examples; `tools/check_programs.sh` also runs it under sanitizers. |
@@ -1253,7 +1252,7 @@ differences, one on the common-assigned domain. This is not a JDK 25 failure.
 **Java is still not claimed done.** Condition 4 is met and conditions 5 and
 6 were already; what remains is the breadth of conditions 1, 2 and 3 - the
 full semantic profile, a rule-by-rule audit, and a corpus wider than the
-committed 136 vectors. Those three are the gate now, and the eight-hour
+committed 413 vectors. Those three are the gate now, and the eight-hour
 dialect soak is unrelated to the first stable release's separate 24-hour
 three-fuzzer soak in §3, which is still outstanding on its own terms.
 

@@ -30,8 +30,9 @@
  * dialects can be read in one place instead of inferred from `if` statements
  * scattered through the parse.
  *
- * Status: the dialect list is fixed here; the per-dialect feature tables are
- * the subject of documentation/dialects.md and are not yet populated.
+ * grx_syntax_spec() returns the table entry for any dialect listed here,
+ * including the ones that do not compile (Ruby, Tcl, Emacs and RE/flex).
+ * documentation/dialects.md explains the entries.
  */
 
 #ifndef GHOTI_IO_GRX_SYNTAX_H

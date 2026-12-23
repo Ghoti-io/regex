@@ -27,9 +27,9 @@
  * carries no match state, so one compiled regex may be used from several
  * threads at once; the mutable part lives in @ref GRX_Match.
  *
- * Status: working for the dialects with a front end, which today is
- * ECMAScript. A dialect that is named and not built reports
- * GRX_ERR_UNSUPPORTED with GRX_DIAG_DIALECT_NOT_IMPLEMENTED.
+ * Every dialect in @ref GRX_Syntax compiles except Ruby, Tcl, Emacs and
+ * RE/flex. Those are named and not built, and report GRX_ERR_UNSUPPORTED with
+ * GRX_DIAG_DIALECT_NOT_IMPLEMENTED.
  */
 
 #ifndef GHOTI_IO_GRX_COMPILE_H

@@ -23,7 +23,7 @@
  *
  * Execution: running a compiled regex against a subject, and the match result.
  *
- * Three engines, because no single one covers the dialects:
+ * Four engines, because no single one covers the dialects:
  *
  * - The Pike VM runs the whole program in lockstep and so is linear in the
  *   subject length, but cannot express a backreference. Linear in the
@@ -38,6 +38,9 @@
  * - The bit-state engine is the backtracker with a memo, which buys back the
  *   linear bound for the programs whose behaviour depends on nothing but
  *   where they are.
+ * - The lazy DFA costs one table lookup per byte, for a leftmost-longest
+ *   program inside the subset it can express. It finds where a match is and
+ *   not its groups, which are filled in afterward over the span it found.
  *
  * GRX_ENGINE_AUTO picks the one with the strongest guarantee that can run the
  * program. A caller who needs that guarantee asks for an engine by name and
