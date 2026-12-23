@@ -115,8 +115,8 @@ typedef enum {
  * subject, in units. The two stacks grow by doubling, so a search can be
  * refused at half of `max_match_memory`.
  *
- * @param regex The regex, which must outlive the run and have been compiled
- *   with GRX_OPT_UTF16. NULL is invalid.
+ * @param regex The regex, compiled with GRX_OPT_UTF16. Every call on the run
+ *   needs it alive except grx_run_destroy(). NULL is invalid.
  * @param limits Caps to apply, copied. NULL uses grx_limits_default().
  * @param allocator Allocator for everything the run holds. NULL uses the
  *   default.
@@ -186,7 +186,14 @@ GRX_API uint64_t grx_run_work(const GRX_Run * run);
  */
 GRX_API const GRX_Match * grx_run_match(const GRX_Run * run);
 
-/** @brief Release a run, whatever it was doing. NULL is ignored. */
+/**
+ * @brief Release a run, whatever it was doing.
+ *
+ * Never reads the regex the run was made for, so the two may be released in
+ * either order. The allocator the run was made with has to be usable still.
+ *
+ * @param run The run. NULL is ignored.
+ */
 GRX_API void grx_run_destroy(GRX_Run * run);
 
 /**

@@ -21,6 +21,11 @@
 
 #include "test_helpers.h"
 
+#ifdef __SANITIZE_ADDRESS__
+#include <sanitizer/asan_interface.h>
+#define GRX_TEST_ASAN 1
+#endif
+
 namespace {
 
 const uint32_t U = GRX_OPT_UTF;
@@ -910,6 +915,108 @@ TEST(RunMemory, AnUnfinishedRunCanBeDestroyed) {
   EXPECT_EQ(allocator.live(), before);
   grx_regex_free(regex);
   EXPECT_EQ(allocator.live(), 0);
+}
+
+TEST(RunMemory, ARunCanBeDestroyedAfterItsRegex) {
+  // Two objects of a collected heap die together and in no stated order, so
+  // the promise is that destroying a run reads nothing of its regex. What is
+  // given back here is overwritten and kept, so that a pointer read out of it
+  // is not a pointer to anything; AddressSanitizer is told of every read.
+  struct Poisoning {
+    GRX_Allocator vtable {};
+    std::map<void *, size_t> live;
+    std::vector<std::pair<unsigned char *, size_t>> dead;
+    ~Poisoning() {
+      for (auto & block : dead) {
+#ifdef GRX_TEST_ASAN
+        __asan_unpoison_memory_region(block.first, block.second);
+#endif
+        std::free(block.first);
+      }
+    }
+  } memory;
+  memory.vtable.ctx = &memory;
+  memory.vtable.malloc_fn = [](void * ctx, size_t size) -> void * {
+    void * block = std::malloc(size ? size : 1);
+    static_cast<Poisoning *>(ctx)->live[block] = size;
+    return block;
+  };
+  memory.vtable.calloc_fn = [](void * ctx, size_t count,
+                                size_t size) -> void * {
+    void * block =
+        static_cast<Poisoning *>(ctx)->vtable.malloc_fn(ctx, count * size);
+    std::memset(block, 0, count * size);
+    return block;
+  };
+  memory.vtable.free_fn = [](void * ctx, void * block) {
+    auto * self = static_cast<Poisoning *>(ctx);
+    if (block) {
+      size_t size = self->live.at(block);
+      self->live.erase(block);
+      std::memset(block, 0xDD, size);
+      self->dead.push_back({static_cast<unsigned char *>(block), size});
+#ifdef GRX_TEST_ASAN
+      __asan_poison_memory_region(block, size);
+#endif
+    }
+  };
+  memory.vtable.realloc_fn = [](void * ctx, void * block,
+                                 size_t size) -> void * {
+    auto * self = static_cast<Poisoning *>(ctx);
+    void * moved = self->vtable.malloc_fn(ctx, size);
+    if (block) {
+      size_t old = self->live.at(block);
+      std::memcpy(moved, block, old < size ? old : size);
+      self->vtable.free_fn(ctx, block);
+    }
+    return moved;
+  };
+
+  // The class, because a character every match needs is looked for first.
+  std::u16string pattern = u"(a*)*[bc]";
+  std::u16string unmatched = repeat(u"a", 40);
+  std::u16string matched = unmatched + u"b";
+  GRX_TextView source = view(pattern);
+  GRX_TextView long_way = view(unmatched);
+  GRX_TextView text = view(matched);
+  GRX_Regex * regex = nullptr;
+  ASSERT_EQ(grx_regex_compile_text(&source, GRX_SYNTAX_ECMASCRIPT,
+                GRX_OPT_UTF16, nullptr, nullptr, &memory.vtable, nullptr,
+                &regex),
+      GRX_OK);
+  GRX_Limits limits = unlimited();
+  GRX_Run * runs[3] = {nullptr, nullptr, nullptr};
+  for (GRX_Run *& run : runs) {
+    ASSERT_EQ(
+        grx_run_create(regex, &limits, &memory.vtable, &run), GRX_OK);
+  }
+
+  // The first is never started. The second is stopped with its stacks grown.
+  GRX_RunStatus status;
+  size_t before = memory.live.size();
+  ASSERT_EQ(grx_run_start(runs[1], 0, GRX_RUN_NONE), GRX_OK);
+  ASSERT_EQ(grx_run_step(runs[1], &long_way, 1000, &status), GRX_OK);
+  ASSERT_EQ(status, GRX_RUN_MORE);
+  ASSERT_GT(memory.live.size(), before);
+  // The third is over, and holds a match and its groups.
+  ASSERT_EQ(grx_run_start(runs[2], 0, GRX_RUN_NONE), GRX_OK);
+  ASSERT_EQ(
+      grx_run_step(runs[2], &text, GRX_RUN_UNBOUNDED, &status), GRX_OK);
+  ASSERT_EQ(status, GRX_RUN_MATCHED);
+
+  grx_regex_free(regex);
+  for (GRX_Run * run : runs) {
+    grx_run_destroy(run);
+  }
+  EXPECT_EQ(memory.live.size(), 0u);
+  for (auto & block : memory.dead) {
+#ifdef GRX_TEST_ASAN
+    __asan_unpoison_memory_region(block.first, block.second);
+#endif
+    for (size_t i = 0; i < block.second; i++) {
+      ASSERT_EQ(block.first[i], 0xDD) << "written after it was given back";
+    }
+  }
 }
 
 int main(int argc, char ** argv) {
