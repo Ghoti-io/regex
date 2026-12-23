@@ -476,7 +476,7 @@ Outcome run_record(const grxtest::Record & record) {
   return outcome;
 }
 
-/** Counts, per dialect and per file, for the summary the README publishes. */
+/** Counts, per dialect and per file, for the summary documentation/conformance.md publishes. */
 struct Tally {
   size_t passed = 0;
   size_t failed = 0;
@@ -805,7 +805,7 @@ TEST(Conformance, EveryVectorAgreesWithItsOracle) {
          "and something is refusing all of them";
 }
 
-TEST(Conformance, TheRateReadmePublishesIsTheRateTheRunnerFinds) {
+TEST(Conformance, TheRatePublishedIsTheRateTheRunnerFinds) {
   // design.md invariant 5 and work-packages.md §2's third condition both say
   // the pass rate is *published*. For a long time it was published only in
   // work-packages.md, in the past tense of a work package - `gnu-ere` at 98.15%
@@ -813,7 +813,7 @@ TEST(Conformance, TheRateReadmePublishesIsTheRateTheRunnerFinds) {
   // twelve known-gap entries behind them having been closed one at a time
   // with nothing to notice that the number three directories away had moved.
   //
-  // So the table moved to README.md, and this is what stops it going the same
+  // So the table lives on documentation/conformance.md, and this is what stops it going the same
   // way. It is `check-status-line`'s argument applied to a second claim on
   // the same page: a figure whose trigger is somewhere else entirely - a
   // vector file regenerated, a known gap closed - is exactly the figure
@@ -822,8 +822,10 @@ TEST(Conformance, TheRateReadmePublishesIsTheRateTheRunnerFinds) {
   std::map<std::string, Tally> by_dialect;
   run_directory(grxtest::data("vectors"), &failures, &by_dialect);
 
-  const std::string readme = grxtest::read_file(grxtest::repo("README.md"));
-  ASSERT_FALSE(readme.empty()) << "README.md could not be read";
+  const std::string readme =
+      grxtest::read_file(grxtest::repo("documentation/conformance.md"));
+  ASSERT_FALSE(readme.empty())
+      << "documentation/conformance.md could not be read";
 
   size_t rows = 0;
   for (const auto & entry : by_dialect) {
@@ -837,7 +839,7 @@ TEST(Conformance, TheRateReadmePublishesIsTheRateTheRunnerFinds) {
     std::string marker = "| `" + entry.first + "` |";
     size_t at = readme.find(marker);
     ASSERT_NE(at, std::string::npos)
-        << entry.first << " has vectors and no row in README's table";
+        << entry.first << " has vectors and no row in the conformance table";
     size_t end = readme.find('\n', at);
     std::string row = readme.substr(at, end - at);
 
@@ -851,14 +853,14 @@ TEST(Conformance, TheRateReadmePublishesIsTheRateTheRunnerFinds) {
       }
     }
     EXPECT_EQ(digits, std::to_string(run))
-        << entry.first << ": README says " << digits << " vectors, the runner "
+        << entry.first << ": the page says " << digits << " vectors, the runner "
         << "ran " << run << " (" << row << ")";
 
     char rate[32];
     snprintf(rate, sizeof(rate), "%.2f%%",
         100.0 * (double)entry.second.passed / (double)run);
     EXPECT_NE(row.find(rate), std::string::npos)
-        << entry.first << ": README does not say " << rate << " (" << row
+        << entry.first << ": the page does not say " << rate << " (" << row
         << ")";
     rows++;
   }

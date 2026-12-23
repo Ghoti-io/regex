@@ -14,7 +14,7 @@
 #
 #   gap               this library answers differently from a reference that
 #                     is right. It stays in the denominator and counts as a
-#                     failure. The rates the README publishes are the rates
+#                     failure. The rates the conformance page publishes are the rates
 #                     *without* these: a gap is counted and named, never
 #                     counted as a pass.
 #

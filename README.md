@@ -229,7 +229,7 @@ Naming an engine that cannot run your pattern gives `GRX_ERR_UNSUPPORTED`.
 - [Unicode](documentation/unicode.md): where the character data comes from
 - [Development](documentation/development.md): the source layout, and how to add
   a syntax
-- [Testing](documentation/testing.md) and
+- [Conformance](documentation/conformance.md), [testing](documentation/testing.md) and
   [work packages](documentation/work-packages.md): how the results are checked,
   and what is finished
 
@@ -249,26 +249,9 @@ other four report `GRX_ERR_UNSUPPORTED`.
 | Windows | Has run on Windows 11, built with MinGW; tested less often than Linux |
 | macOS | Has build support, but no confirmed test results |
 
-The tests compare each syntax with the program it comes from. This is how many
-of those comparisons agree. The table is checked by `make test`.
-
-| Syntax | Cases | Agree |
-| --- | ---: | ---: |
-| `i-regexp` | 30,015 | 100.00% |
-| `ecmascript` | 28,995 | 100.00% |
-| `perl` | 11,705 | 100.00% |
-| `vim-backtrack` | 15,701 | 100.00% |
-| `vim-nfa` | 15,854 | 100.00% |
-| `re2` | 2,958 | 100.00% |
-| `rust` | 2,820 | 100.00% |
-| `python` | 2,177 | 100.00% |
-| `pcre` | 1,869 | 100.00% |
-| `dotnet` | 523 | 99.04% |
-| `java` | 413 | 100.00% |
-| `gnu-ere` | 270 | 100.00% |
-| `posix-ere` | 245 | 100.00% |
-| `gnu-bre` | 159 | 100.00% |
-| `posix-bre` | 135 | 100.00% |
+The tests compare each syntax with the program it comes from. The
+[conformance page](documentation/conformance.md) says how many of those
+comparisons agree.
 
 ## Working on Regex
 

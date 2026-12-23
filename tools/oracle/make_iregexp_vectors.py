@@ -3,7 +3,7 @@ r"""Write the I-Regexp conformance vectors from the two pinned references.
 
 The dialect shipped with no vectors at all, because it had no oracle: RFC 9485
 names no implementation, so there was nothing to generate expectations from and
-the README's conformance table carried a rate of `-`. This file is what fills
+the conformance table carried a rate of `-`. This file is what fills
 that column, and every expectation in it is a reference's answer.
 
 **Two references, and each writes a different kind of record.**

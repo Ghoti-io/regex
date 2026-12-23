@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCUMENTS = ("README.md", "CONTRIBUTING.md", "documentation/dialects.md",
     "documentation/work-packages.md", "documentation/design.md",
     "documentation/unicode.md", "documentation/testing.md",
-    "documentation/development.md")
+    "documentation/development.md", "documentation/conformance.md")
 
 # Backticks come in runs, and a span opened with two closes with two - which
 # is how a cell writes a literal backtick, `` \` ``. Matching the run length
