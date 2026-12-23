@@ -611,6 +611,57 @@ run:
         pc++;
         goto run;
 
+      case GRX_UOP_TALLY_INIT:
+        if (!set_slot(run, inst->x, 0)) {
+          goto stop;
+        }
+        pc++;
+        goto run;
+
+      case GRX_UOP_TALLY_STEP:
+      case GRX_UOP_TALLY_STEP_LAZY: {
+        // The TALLY_ENTER is next. A choice records the trail as it is
+        // before that one counts, so taking it undoes the count.
+        const GRX_UnitTally * tally = &program->tallies[inst->x];
+        uint32_t done = run->slots[tally->slot];
+        if (done < tally->min) {
+          pc++;
+          goto run;
+        }
+        if (tally->max != UINT32_MAX && done >= tally->max) {
+          pc = inst->y;
+          goto run;
+        }
+        int lazy = inst->op == GRX_UOP_TALLY_STEP_LAZY;
+        if (!push_choice(run, (lazy ? pc + 1 : inst->y) | CHOICE_ALTERNATIVE,
+                position, 0)) {
+          goto stop;
+        }
+        pc = lazy ? inst->y : pc + 1;
+        goto run;
+      }
+
+      case GRX_UOP_TALLY_ENTER: {
+        const GRX_UnitTally * tally = &program->tallies[inst->x];
+        uint32_t done = run->slots[tally->slot];
+        // Held short of UINT32_MAX, which no minimum exceeds.
+        if (done < UINT32_MAX - 1u && !set_slot(run, tally->slot, done + 1u)) {
+          goto stop;
+        }
+        pc++;
+        goto run;
+      }
+
+      case GRX_UOP_TALLY_CHECK: {
+        const GRX_UnitTally * tally = &program->tallies[inst->x];
+        if (run->slots[tally->slot] > tally->min
+            && run->slots[tally->slot + 1] == position) {
+          goto fail;
+        }
+        pc++;
+        goto run;
+      }
+
       case GRX_UOP_PROGRESS:
         if (run->slots[inst->x] == position) {
           goto fail;

@@ -69,6 +69,10 @@ var out = rows.map(function (row) {
 (typeof print === "function" ? print : console.log)(JSON.stringify(out));
 """
 
+# The last four are past what a code-unit program lays out as copies, so
+# they run the counted loop.
+QUANTIFIERS = match_diff.QUANTIFIERS + ["{0,70}", "{0,70}?", "{1,65}", "{2,100}?"]
+
 HIGH = "\ud83d"
 LOW = "\ude00"
 LOW_2 = "\udc1f"
@@ -154,7 +158,7 @@ def make_row(rng):
         fixed = (atom.startswith(("(?<=", "(?<!")) or atom == "\\B"
                  or points and atom.startswith(("(?=", "(?!")))
         parts.append(atom if fixed
-                     else atom + rng.choice(match_diff.QUANTIFIERS))
+                     else atom + rng.choice(QUANTIFIERS))
         parts.append(rng.choice(match_diff.JOINERS))
     # Half the subjects fit Latin-1, or the driver's comparison of the two
     # widths would have nearly nothing to compare.

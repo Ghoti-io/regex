@@ -284,6 +284,19 @@ typedef enum {
                      ///< history.
   GRX_OP_COUNT_STEP, ///< Enter a counted BODY or its prioritized exit.
   GRX_OP_COUNT_BACK, ///< Check BODY progress and revisit its count.
+  /**
+   * The counted loop of a code-unit program, which the unit engine alone
+   * runs. `TALLY_INIT` zeroes register `x`, which counts iterations started.
+   * The other two name three look_spans words at `x`: minimum, maximum and
+   * that register; the next register holds where the iteration began.
+   * `TALLY_STEP` leaves for `y` or goes on, by `mode`, to the `TALLY_ENTER`
+   * after it. `TALLY_ENTER` counts an iteration.
+   */
+  GRX_OP_TALLY_INIT,
+  GRX_OP_TALLY_STEP,
+  GRX_OP_TALLY_ENTER,
+  /** Fail an iteration past the minimum that ends where it began. */
+  GRX_OP_TALLY_CHECK,
   GRX_OP_COUNT       ///< Closes the enum; not an opcode.
 } GRX_Opcode;
 

@@ -98,6 +98,12 @@ typedef enum {
   GRX_UOP_BACKREF_ANY_BACK, ///< The same, leftwards.
   GRX_UOP_LOOK,           ///< The body follows; continue at `y` if it matches.
   GRX_UOP_LOOK_NOT,       ///< Continue at `y` if it does not.
+  GRX_UOP_TALLY_INIT,     ///< Zero slot `x`.
+  /** Leave for `y` or go to the next instruction; `x` is a tally. */
+  GRX_UOP_TALLY_STEP,
+  GRX_UOP_TALLY_STEP_LAZY, ///< The same, leaving first.
+  GRX_UOP_TALLY_ENTER,    ///< Add one to tally `x`'s slot.
+  GRX_UOP_TALLY_CHECK,    ///< Fail an optional iteration that took nothing.
   GRX_UOP_COUNT           ///< Closes the enum; not an instruction.
 } GRX_UnitOp;
 
@@ -114,6 +120,13 @@ typedef struct GRX_UnitInst {
   uint32_t next;
 } GRX_UnitInst;
 
+/** @brief The bounds of a counted loop, and the slot that counts it. */
+typedef struct GRX_UnitTally {
+  uint32_t min;
+  uint32_t max;  ///< UINT32_MAX for none.
+  uint32_t slot; ///< The next slot holds where the iteration began.
+} GRX_UnitTally;
+
 /** @brief A character class, as the unit engine tests it. */
 typedef struct GRX_UnitClass {
   uint32_t low[GRX_UNIT_SET_WORDS]; ///< Membership below U+0100, `negated`
@@ -129,6 +142,7 @@ typedef struct GRX_UnitProgram {
   GRX_UnitInst * insts;            ///< One per instruction of the program.
   uint32_t count;                  ///< How many.
   GRX_UnitClass * classes;         ///< Two per class: as is, then negated.
+  GRX_UnitTally * tallies;         ///< By instruction, for TALLY ones only.
   uint32_t captures;               ///< Capture slots: two per group.
   uint32_t slots;                  ///< Those, then the progress registers.
   int code_points;                 ///< A character is a code point, not a unit.

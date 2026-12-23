@@ -647,6 +647,20 @@ static int repeat_is_refused(
 }
 
 /**
+ * Bounds past what a field holds, for a subject of code units.
+ *
+ * Such a subject is shorter than 2^32 units, so a maximum that large is no
+ * maximum, and a minimum that large can be met only by an atom that takes
+ * nothing, which codegen repeats once whatever the number.
+ */
+static void hold_to_subject(GRX_Quantifier * bounds) {
+  if (bounds->min == GRX_REPEAT_INF) {
+    bounds->min = GRX_REPEAT_INF - 1;
+  }
+  bounds->too_large = 0;
+}
+
+/**
  * Read `*`, `+`, `?` or `{m,n}` and the lazy or possessive suffix, and wrap
  * `atom` in a repeat node.
  *
@@ -754,6 +768,10 @@ static GRX_Result parse_quantifier(
         && !parser->spec.allow_impossible_repeat) {
       return grx_parse_fail(parser, GRX_DIAG_QUANTIFIER_OUT_OF_ORDER, start,
           parser->position - start);
+    }
+    // Order was judged above, on the numbers as written.
+    if (bounds.too_large && (parser->options & GRX_OPT_UTF16)) {
+      hold_to_subject(&bounds);
     }
     if (repeat_is_refused(parser, &bounds)) {
       return grx_parse_fail(parser, GRX_DIAG_LIMIT_REPEAT_COUNT, start,

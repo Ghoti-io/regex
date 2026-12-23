@@ -139,6 +139,31 @@ static int translate(GRX_Work * work, GRX_UnitProgram * units,
       out->op = GRX_UOP_CLEAR;
       return !other;
 
+    case GRX_OP_TALLY_INIT:
+      out->op = GRX_UOP_TALLY_INIT;
+      out->x = units->captures + inst->x;
+      return !other;
+
+    case GRX_OP_TALLY_STEP:
+    case GRX_OP_TALLY_ENTER:
+    case GRX_OP_TALLY_CHECK: {
+      if (other || inst->x >= program->look_spans.count
+          || program->look_spans.count - inst->x < 3) {
+        return 0;
+      }
+      const size_t * words =
+          GRX_ARENA_AT(const size_t, &program->look_spans, inst->x);
+      out->op = inst->op == GRX_OP_TALLY_ENTER ? GRX_UOP_TALLY_ENTER
+          : inst->op == GRX_OP_TALLY_CHECK ? GRX_UOP_TALLY_CHECK
+          : inst->mode == GRX_REPEAT_LAZY ? GRX_UOP_TALLY_STEP_LAZY
+                                          : GRX_UOP_TALLY_STEP;
+      // Each instruction has its own copy, found by its index.
+      out->x = (uint32_t)(inst - grx_program_at(program, 0));
+      units->tallies[out->x] = (GRX_UnitTally) {(uint32_t)words[0],
+          (uint32_t)words[1], units->captures + (uint32_t)words[2]};
+      return 1;
+    }
+
     case GRX_OP_PROGRESS_CHECK:
       out->op = GRX_UOP_PROGRESS;
       out->x = units->captures + inst->x;
@@ -330,6 +355,13 @@ static void find_start(GRX_Work * work, GRX_UnitProgram * units,
       case GRX_UOP_LOOK_NOT:
         next[0] = inst->y;
         break;
+      case GRX_UOP_TALLY_STEP:
+      case GRX_UOP_TALLY_STEP_LAZY:
+        next[1] = inst->y;
+        break;
+      case GRX_UOP_TALLY_INIT:
+      case GRX_UOP_TALLY_ENTER:
+      case GRX_UOP_TALLY_CHECK:
       case GRX_UOP_SET:
       case GRX_UOP_CLEAR:
       case GRX_UOP_PROGRESS:
@@ -396,6 +428,8 @@ static void find_required(GRX_Work * work, GRX_UnitProgram * units) {
       case GRX_UOP_JMP:
         target = inst->x;
         break;
+      case GRX_UOP_TALLY_STEP:
+      case GRX_UOP_TALLY_STEP_LAZY:
       case GRX_UOP_LOOK:
       case GRX_UOP_LOOK_NOT:
         target = inst->y;
@@ -444,9 +478,12 @@ GRX_Result grx_units_build(
   size_t flags = classes * 2 > count ? classes * 2 : count;
   unsigned char * seen = gcu_allocator_calloc(allocator, flags, 1);
   uint32_t * pending = gcu_allocator_calloc(allocator, count, sizeof(uint32_t));
+  units->tallies
+      = gcu_allocator_calloc(allocator, count, sizeof(GRX_UnitTally));
 
   GRX_Result result = GRX_OK;
-  if (!units->insts || !units->classes || !seen || !pending) {
+  if (!units->insts || !units->classes || !units->tallies || !seen
+      || !pending) {
     result = GRX_ERR_OOM;
   }
   for (uint32_t pc = 0; pc < units->count && result == GRX_OK; pc++) {
@@ -480,6 +517,7 @@ void grx_units_free(GRX_UnitProgram * units) {
   }
 
   const GRX_Allocator * allocator = units->allocator;
+  gcu_allocator_free(allocator, units->tallies);
   gcu_allocator_free(allocator, units->classes);
   gcu_allocator_free(allocator, units->insts);
   gcu_allocator_free(allocator, units);

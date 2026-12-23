@@ -43,6 +43,7 @@ const char * grx_opcode_name(GRX_Opcode op) {
     "scan", "rewind", "atomic-begin", "atomic-end", "cond", "call", "ret",
     "keep", "keep-end", "verb", "script-run", "callout",
     "count-init", "count-step", "count-back",
+    "tally-init", "tally-step", "tally-enter", "tally-check",
   };
   // NULL-checked for the reason ir_kind_name() is: an opcode added without
   // a mnemonic is a zeroed slot, and a disassembler that crashes hides the
@@ -279,6 +280,20 @@ static void dump_operands(
         const size_t * count =
             GRX_ARENA_AT(const size_t, &program->look_spans, inst->x);
         fprintf(out, " (r%zu, %zu..%zu)", count[2], count[0], count[1]);
+      }
+      break;
+    case GRX_OP_TALLY_INIT:
+      fprintf(out, "r%u", inst->x);
+      break;
+    case GRX_OP_TALLY_STEP:
+    case GRX_OP_TALLY_ENTER:
+    case GRX_OP_TALLY_CHECK:
+      fprintf(out, "tally=#%u, %u", inst->x, inst->y);
+      if (inst->x < program->look_spans.count &&
+          program->look_spans.count - inst->x >= 3) {
+        const size_t * tally =
+            GRX_ARENA_AT(const size_t, &program->look_spans, inst->x);
+        fprintf(out, " (r%zu, %zu..%zu)", tally[2], tally[0], tally[1]);
       }
       break;
     case GRX_OP_PROGRESS_SET:

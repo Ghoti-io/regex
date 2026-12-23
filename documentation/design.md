@@ -292,6 +292,13 @@ is what RE2 does, and it keeps the Pike VM free of counters. It is also a
 documented deviation from ECMAScript, whose grammar admits a repeat count of
 2^53 - 1 ([dialects.md](dialects.md) §7).
 
+A `GRX_OPT_UTF16` program does not have that deviation, having one engine,
+which backtracks and can hold a counter in a slot. A repeat that would be laid
+out more than 64 times over, the repeats around it included, is a loop with a
+count (`TALLY_*`). A body that can take nothing is repeated once. A subject is
+shorter than 2^32 units, so a written count of 2^32-1 or more is, as a maximum,
+no maximum, and as a minimum one no consuming atom can meet.
+
 `GRX_Inst` grows from the scaffold's `{op, x, y}` to carry the direction bit
 and a mode byte; it stays fixed-size so the program is one array.
 

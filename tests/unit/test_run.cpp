@@ -58,6 +58,7 @@ struct Runner {
     grx_run_destroy(run);
     grx_regex_free(regex);
   }
+  Runner() = default;
   Runner(const Runner &) = delete;
   Runner & operator=(const Runner &) = delete;
 
@@ -124,6 +125,14 @@ struct Runner {
   }
 };
 
+std::string narrow(const char16_t * text) {
+  std::string out;
+  for (; *text; text++) {
+    out += static_cast<char>(*text);
+  }
+  return out;
+}
+
 GRX_Limits unlimited() {
   GRX_Limits limits;
   grx_limits_default(&limits);
@@ -142,6 +151,72 @@ std::u16string repeat(const std::u16string & text, size_t count) {
 }
 
 } // namespace
+
+// --------------------------------------------------------------------------
+// Counts
+// --------------------------------------------------------------------------
+
+TEST(RunCounts, NoCountIsTooLargeForASubjectOfCodeUnits) {
+  GRX_Limits limits = unlimited();
+  limits.max_repeat_count = 0;
+  const struct {
+    const char16_t * pattern;
+    const char16_t * subject;
+    const char * expected;
+  } rows[] = {
+      {u"a{5000000}", u"aaaa", "nomatch"},
+      {u"a{9007199254740991}", u"aaaa", "nomatch"},
+      {u"a{18446744073709551616,}", u"aaaa", "nomatch"},
+      {u"a{0,2147483648}", u"aaab", "0-3"},
+      {u"a{0,99999999999999999999}", u"aaab", "0-3"},
+      {u"a{2,4294967296}?", u"aaab", "0-2"},
+      {u"(?:){4294967294}b", u"ab", "1-2"},
+      {u"(){9007199254740991}", u"a", "0-0 0-0"},
+      {u"(?=(a)){4294967296}a", u"a", "0-1 0-1"},
+      {u"(?:\\b){99999999999999999999}a", u"a", "0-1"},
+      {u"(?:ab){0,2147483648}c", u"ababc", "0-5"},
+      {u"(a|b){0,2147483648}", u"abab", "0-4 3-4"},
+      {u"(a|b){2147483648}", u"abab", "nomatch"},
+      {u"((a{1000}){1000}){1000}", u"aaaa", "nomatch"},
+  };
+  for (const auto & row : rows) {
+    SCOPED_TRACE(narrow(row.pattern));
+    const std::u16string pattern = row.pattern;
+    GRX_TextView source = view(pattern);
+    GRX_Regex * regex = nullptr;
+    GRX_Run * run = nullptr;
+    GRX_Error error;
+    ASSERT_EQ(grx_regex_compile_text(&source, GRX_SYNTAX_ECMASCRIPT,
+                  GRX_OPT_UTF16, nullptr, &limits, nullptr, &error, &regex),
+        GRX_OK)
+        << error.message;
+    ASSERT_EQ(grx_run_create(regex, nullptr, nullptr, &run), GRX_OK);
+    Runner runner;
+    runner.regex = regex;
+    runner.run = run;
+    EXPECT_EQ(runner.search(std::u16string(row.subject)), row.expected);
+  }
+}
+
+TEST(RunCounts, ACountedLoopAnswersAsCopiesWould) {
+  const std::u16string a100 = repeat(u"a", 100);
+  EXPECT_EQ(Runner(u"^a{70}").search(a100), "0-70");
+  EXPECT_EQ(Runner(u"^a{70,80}").search(a100), "0-80");
+  EXPECT_EQ(Runner(u"^a{70,80}?").search(a100), "0-70");
+  EXPECT_EQ(Runner(u"^a{70,}").search(a100), "0-100");
+  EXPECT_EQ(Runner(u"^a{101}").search(a100), "nomatch");
+  EXPECT_EQ(Runner(u"^(a{0,70})a{40}$").search(a100), "0-100 0-60");
+  EXPECT_EQ(Runner(u"^(?:(a)|b){70}").search(repeat(u"ab", 40)),
+      "0-70 -");
+  EXPECT_EQ(Runner(u"^((?:x|y){70}z){2}$")
+                .search(repeat(repeat(u"xy", 35) + u"z", 2)),
+      "0-142 71-142");
+  // An optional iteration that takes nothing is refused.
+  EXPECT_EQ(Runner(u"^(a*){0,70}b").search(u"aab"), "0-3 0-2");
+  EXPECT_EQ(Runner(u"^(a|){0,70}$").search(u"aa"), "0-2 1-2");
+  // A lookbehind runs its loop from right to left.
+  EXPECT_EQ(Runner(u"(?<=a{70})b").search(a100 + u"b"), "100-101");
+}
 
 // --------------------------------------------------------------------------
 // What a character is

@@ -30,7 +30,8 @@
  *
  * Two things are worth knowing before reading:
  *
- * **Counted repetition is expanded.** `a{3,5}` becomes five copies of `a`
+ * **Counted repetition is expanded**, except in a code-unit program, whose one
+ * engine counts a large repeat (gen_tally()). `a{3,5}` becomes five copies of `a`
  * with three of them optional, bounded by `max_program_size`. That is what
  * RE2 does, and it is what keeps the Pike VM free of counters - a counter
  * would be per-thread state that the lockstep simulation cannot merge. The
@@ -57,6 +58,12 @@
 #include "../core/core_internal.h"
 #include "../ir/lower_internal.h"
 #include "compile_internal.h"
+
+/**
+ * The most copies of anything a code-unit program makes, enclosing repeats
+ * included, before it counts instead.
+ */
+#define MAX_UNIT_COPIES 64u
 
 /** How many distinct groups one program may call as subroutines. */
 #define GRX_CODEGEN_MAX_CALLED 256
@@ -101,6 +108,11 @@ typedef struct {
    * and anything that can be followed by more of the same body clears it.
    */
   int forward_tail;
+  /**
+   * How many copies of the current subtree the enclosing expanded repeats
+   * are making. Read only for a code-unit program.
+   */
+  size_t expansion;
   /**
    * Generate the current subtree in the direction opposite to its flags.
    *
@@ -286,6 +298,7 @@ typedef struct {
    */
   int8_t saved_tail;
   int8_t saved_flip;
+  size_t saved_expansion; ///< `expansion`, saved and restored the same way.
   union {
     /** CAPTURE's closing slot, ATOMIC's begin, SCRIPT_RUN's register. */
     struct {
@@ -324,6 +337,8 @@ typedef struct {
       uint8_t empty_first;
       uint8_t clears_tail;
       uint8_t simulate;
+      uint32_t min; ///< The node's bounds, or fewer for a body of no width.
+      uint32_t max;
     } repeat;
     /** COND and its assertion form: the jumps waiting for their targets. */
     struct {
@@ -1170,6 +1185,55 @@ static GRX_Result gen_fold_run(Codegen * codegen, const GRX_IRNode * node) {
  * frames per IR level to express one decision. Which is a third of the four
  * frames a level cost, and the reason a level now costs none.
  */
+static GRX_Result gen_tally(Codegen * codegen, GenFrame * frame,
+    const GRX_IRNode * node, GenAction * action, uint32_t * out_child) {
+  if (codegen->registers > UINT32_MAX - 2
+      || codegen->program->look_spans.count > GRX_INDEX_NONE - 3u) {
+    return fail(codegen, GRX_DIAG_LIMIT_PROGRAM_SIZE, node);
+  }
+  uint32_t reg = codegen->registers;
+  codegen->registers += 2;
+  size_t metadata[] = {frame->u.repeat.min, frame->u.repeat.max, reg};
+  uint32_t span = (uint32_t)codegen->program->look_spans.count;
+  for (size_t i = 0; i < 3; ++i) {
+    grx_work(codegen->ir->work, 1);
+    GRX_Result result = grx_arena_append(
+        &codegen->program->look_spans, &metadata[i], NULL);
+    if (result != GRX_OK) {
+      return result;
+    }
+  }
+  frame->u.repeat.reg = span;
+  frame->u.repeat.late_reg = reg + 1;
+  frame->u.repeat.guard
+      = can_match_empty(codegen, frame->u.repeat.body) ? 1u : 0u;
+  GRX_Result result
+      = emit(codegen, GRX_OP_TALLY_INIT, 0, reg, 0, node, NULL);
+  if (result == GRX_OK) {
+    result = emit(codegen, GRX_OP_TALLY_STEP, node->mode, span, 0, node,
+        &frame->u.repeat.top);
+  }
+  if (result == GRX_OK) {
+    result = emit(codegen, GRX_OP_TALLY_ENTER, 0, span, 0, node, NULL);
+  }
+  if (result == GRX_OK && frame->u.repeat.guard) {
+    result = emit(
+        codegen, GRX_OP_PROGRESS_SET, 0, reg + 1, 0, node, NULL);
+  }
+  if (result == GRX_OK) {
+    result = emit_capture_reset(codegen, node, frame->u.repeat.body);
+  }
+  if (result != GRX_OK) {
+    return result;
+  }
+  codegen->forward_tail = 0;
+  codegen->expansion = 1;
+  frame->stage = 21;
+  *action = GEN_DESCEND;
+  *out_child = frame->u.repeat.body;
+  return GRX_OK;
+}
+
 static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
     const GRX_IRNode * node, GenAction * action, uint32_t * out_child) {
   switch (frame->stage) {
@@ -1230,6 +1294,29 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
       }
       frame->u.repeat.body = body;
       frame->u.repeat.lazy = (node->mode == GRX_REPEAT_LAZY) ? 1u : 0u;
+      frame->u.repeat.min = node->min;
+      frame->u.repeat.max = node->max;
+      if (codegen->ir->flags & GRX_PROGRAM_UTF16) {
+        /*
+         * A body that can take nothing is the same every time it is tried
+         * at one place - its captures are cleared first - and an optional
+         * iteration that takes nothing is refused, so once says it all.
+         */
+        size_t width_min = 0;
+        size_t width_max = 0;
+        if (span_of(codegen, body, &width_min, &width_max) && !width_max) {
+          frame->u.repeat.min = node->min ? 1u : 0u;
+          frame->u.repeat.max = node->max ? 1u : 0u;
+        }
+        size_t copies = frame->u.repeat.max == GRX_REPEAT_INF
+            ? (size_t)frame->u.repeat.min + 1u
+            : frame->u.repeat.max;
+        if (copies > 1 && copies > MAX_UNIT_COPIES / codegen->expansion) {
+          return gen_tally(codegen, frame, node, action, out_child);
+        }
+        codegen->expansion *= copies ? copies : 1u;
+        frame->saved_expansion = codegen->expansion;
+      }
       // One iteration can be followed by another, so nothing inside a repeat
       // is the tail of the body - except a repeat of exactly one, which is
       // not a loop at all. `(?<=(a|aa){2})` is the case: the first `a|aa` has
@@ -1237,7 +1324,7 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
       // span both. Re-applied before every descent below rather than set
       // once, because the driver puts `forward_tail` back between children.
       frame->u.repeat.clears_tail
-          = (node->min != 1 || node->max != 1) ? 1u : 0u;
+          = (frame->u.repeat.min != 1 || frame->u.repeat.max != 1) ? 1u : 0u;
       // The mandatory copies need the register too: `((?(2)x|y)(a)){2}` is
       // the same question as the unbounded form, asked twice.
       frame->u.repeat.late = resets_captures_late(codegen, node) ? 1u : 0u;
@@ -1291,6 +1378,22 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
       return GRX_OK;
     }
 
+    case 21: {
+      GRX_Result result = GRX_OK;
+      if (frame->u.repeat.guard) {
+        result = emit(codegen, GRX_OP_TALLY_CHECK, 0, frame->u.repeat.reg, 0,
+            node, NULL);
+      }
+      if (result == GRX_OK) {
+        result = emit(codegen, GRX_OP_JMP, 0, frame->u.repeat.top, 0, node,
+            NULL);
+      }
+      if (result == GRX_OK) {
+        patch_y(codegen, frame->u.repeat.top, here(codegen));
+      }
+      return result;
+    }
+
     case 20: {
       GRX_Result result = emit(codegen, GRX_OP_COUNT_BACK, 0,
           frame->u.repeat.reg, frame->u.repeat.top, node, NULL);
@@ -1302,9 +1405,9 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
 
     // One mandatory copy per iteration of this stage pair.
     case 1: {
-      uint32_t mandatory = frame->u.repeat.simulate && node->min
-          ? node->min - 1u
-          : node->min;
+      uint32_t mandatory = frame->u.repeat.simulate && frame->u.repeat.min
+          ? frame->u.repeat.min - 1u
+          : frame->u.repeat.min;
       if (frame->u.repeat.i >= mandatory) {
         frame->stage = 3;
         *action = GEN_AGAIN;
@@ -1344,13 +1447,13 @@ static GRX_Result gen_repeat_step(Codegen * codegen, GenFrame * frame,
 
     // The mandatory copies are done. Either a loop, or the optional copies.
     case 3: {
-      if (node->max == GRX_REPEAT_INF) {
+      if (frame->u.repeat.max == GRX_REPEAT_INF) {
         frame->stage = frame->u.repeat.simulate ? 12 : 10;
         *action = GEN_AGAIN;
         return GRX_OK;
       }
 
-      uint32_t optional = node->max - node->min;
+      uint32_t optional = frame->u.repeat.max - frame->u.repeat.min;
       if (!optional) {
         return GRX_OK;
       }
@@ -2641,10 +2744,12 @@ static GRX_Result gen(Codegen * codegen, uint32_t node_index) {
     if (frame->stage == 0) {
       frame->saved_tail = (int8_t)codegen->forward_tail;
       frame->saved_flip = (int8_t)codegen->flip;
+      frame->saved_expansion = codegen->expansion;
     }
     else {
       codegen->forward_tail = frame->saved_tail;
       codegen->flip = frame->saved_flip;
+      codegen->expansion = frame->saved_expansion;
     }
 
     GenAction action = GEN_POP;
@@ -3372,6 +3477,7 @@ GRX_Result grx_codegen_program(const GRX_IR * ir, const GRX_Limits * limits,
       .program = out_program,
       .limits = limits,
       .error = out_error,
+      .expansion = 1,
       .registers = ((ir->flags & GRX_PROGRAM_DEFER_COMPOSING) ? 1u : 0u) +
           ((ir->flags & GRX_PROGRAM_REPORT_COMPOSING) ? 1u : 0u),
       .no_memo = 0,

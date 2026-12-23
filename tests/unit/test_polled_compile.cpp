@@ -201,8 +201,8 @@ std::vector<Case> long_cases() {
       {"[" + times("\\p{L}\\p{N}\\P{Lu}", 700) + "]", "iv"},
       {times("\\p{RGI_Emoji}", 5), "iv"},
       {"[\\p{RGI_Emoji}" + times("&&\\p{RGI_Emoji}", 12) + "]", "v"},
-      {"(?:a{255}){255}", ""},
-      {"(?:ab?){20000}", ""},
+      {times("a{64}", 2000), ""},
+      {times("(?:ab?){60}", 700), ""},
       {times("(?:a|b)*", 3000), "u"},
       {times("(?<=ab)", 4000), ""},
   };

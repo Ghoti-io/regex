@@ -377,7 +377,8 @@ typedef struct GRX_Limits {
   /**
    * Largest accepted bound in `{m,n}`, the lower one as much as the upper.
    * A count of 2^32-1 or more is refused even at zero, which is unlimited:
-   * there is nothing to hold it in.
+   * there is nothing to hold it in. Under GRX_OPT_UTF16 it is not: see
+   * that option.
    */
   size_t max_repeat_count;
   size_t max_class_ranges;   ///< Cap on ranges in one character class.
