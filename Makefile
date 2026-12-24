@@ -2571,7 +2571,16 @@ check-aliasing: $(LIBVER_GEN)
 	fi
 	@printf "\033[0;32mA planted type-punning violation is still refused by the library's own flags.\033[0m\n"
 
+# The programs are a target beside the gates, not the recipe of `test`: make does not run the recipe of a target one of
+# whose prerequisites failed, with -k either, so one failing gate used to leave every test program unrun. With `make -k
+# test` the programs now run whatever a gate does, and `test` fails if either does. .WAIT keeps them after the gates under
+# -j; a make older than 4.4 takes it for the empty target it is here.
+.PHONY: run-tests .WAIT
+.WAIT:
+
 test: ## Make and run the unit tests
+test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) .WAIT run-tests
+
 # The loop used to end with the test run itself, so the recipe exited with the
 # status of the LAST binary and every failure before it printed and was
 # discarded - `make test` reported success with a failing suite. Verified by
@@ -2580,7 +2589,7 @@ test: ## Make and run the unit tests
 #
 # Failures are collected rather than stopping at the first, so one run names
 # every suite that failed.
-test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES)
+run-tests: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES)
 	@failed=""; \
 	for test_exe in $(TEST_EXECUTABLES); do \
 		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
