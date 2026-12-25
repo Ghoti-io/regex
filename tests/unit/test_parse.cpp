@@ -658,6 +658,25 @@ TEST(EcmaScript, UnicodeSetsModeReadsADifferentClassGrammar) {
   EXPECT_EQ(Parsed("[a-]", "v").result(), GRX_ERR_SYNTAX);
 }
 
+TEST(EcmaScript, AClassLeftOpenInVModeIsASyntaxError) {
+  // The pattern ends where the class reader wants another operand. These
+  // once came back as GRX_ERR_LIMIT with no diagnostic, which a JavaScript
+  // engine would throw as a RangeError instead of a SyntaxError.
+  const struct {
+    const char * pattern;
+    size_t offset;
+  } cases[] = {
+    {"[", 0}, {"[^", 0}, {"a[", 1}, {"[[", 1}, {"[[^", 1}, {"[a--", 0},
+    {"[a&&", 0}, {"[[a]--", 0}, {"[[a]&&", 0},
+  };
+  for (const auto & c : cases) {
+    Parsed parsed(c.pattern, "v");
+    EXPECT_EQ(parsed.result(), GRX_ERR_SYNTAX) << c.pattern;
+    EXPECT_EQ(parsed.diag(), GRX_DIAG_UNMATCHED_OPEN_BRACKET) << c.pattern;
+    EXPECT_EQ(parsed.offset(), c.offset) << c.pattern;
+  }
+}
+
 // --------------------------------------------------------------------------
 // Dialects that are named but not built
 // --------------------------------------------------------------------------

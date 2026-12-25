@@ -1284,8 +1284,16 @@ static GRX_Result class_set_atom(GRX_Parser * parser, SetOperand * out) {
 }
 
 /** One `ClassSetOperand`: a nested class, a string disjunction, or a char. */
-static GRX_Result class_set_operand(GRX_Parser * parser, SetOperand * out) {
+static GRX_Result class_set_operand(
+    GRX_Parser * parser, size_t bracket, SetOperand * out) {
   size_t start = parser->position;
+
+  // The pattern ran out where an operand was due, so the class that is being
+  // read was never closed. Reading on would report it as a limit.
+  if (grx_parse_at_end(parser)) {
+    return grx_parse_fail(
+        parser, GRX_DIAG_UNMATCHED_OPEN_BRACKET, bracket, 1);
+  }
 
   if (grx_parse_eat(parser, '[')) {
     uint32_t node = GRX_INDEX_NONE;
@@ -1366,7 +1374,7 @@ static GRX_Result class_set_operator_list(GRX_Parser * parser, size_t start,
           parser, GRX_DIAG_INVALID_CLASS_ITEM, parser->position, 1);
     }
     SetOperand operand;
-    result = class_set_operand(parser, &operand);
+    result = class_set_operand(parser, start, &operand);
     if (result != GRX_OK) {
       return result;
     }
@@ -1426,7 +1434,7 @@ static GRX_Result class_set_contents(GRX_Parser * parser, size_t start,
   }
   else {
     SetOperand first;
-    result = class_set_operand(parser, &first);
+    result = class_set_operand(parser, start, &first);
     if (result != GRX_OK) {
       goto done;
     }
@@ -1471,7 +1479,7 @@ static GRX_Result class_set_contents(GRX_Parser * parser, size_t start,
           parser->position++;
 
           SetOperand high;
-          result = class_set_operand(parser, &high);
+          result = class_set_operand(parser, start, &high);
           if (result != GRX_OK) {
             goto done;
           }
@@ -1554,7 +1562,7 @@ static GRX_Result class_set_contents(GRX_Parser * parser, size_t start,
               parser->position, 2);
           goto done;
         }
-        result = class_set_operand(parser, &operand);
+        result = class_set_operand(parser, start, &operand);
         if (result != GRX_OK) {
           goto done;
         }
