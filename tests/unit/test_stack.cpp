@@ -763,6 +763,11 @@ TEST(Stack, NestingBeyondWhatTheStackHoldsIsALimitAndNotACrash) {
       << "the engine's own recursion peaks at " << reference
       << " bytes, which is over half the 256 KB stack the harnesses run "
          "under and leaves the caller too little";
+  // And with something to spare. A frame's size moves with the compiler: at
+  // 1.4 KB inside the budget under GCC, clang was 19 KB over it.
+  EXPECT_LT(reference, 116u * 1024u)
+      << "the engine's own recursion peaks at " << reference
+      << " bytes, too close to its budget for another compiler to meet it";
 }
 
 /**

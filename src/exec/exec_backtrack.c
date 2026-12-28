@@ -63,6 +63,15 @@
 #include "../unicode/unicode_internal.h"
 #include "exec_internal.h"
 
+/** Keeps a function's locals out of the frame of the one that calls it. */
+#if defined(__GNUC__) || defined(__clang__)
+#define GRX_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define GRX_NOINLINE __declspec(noinline)
+#else
+#define GRX_NOINLINE
+#endif
+
 /** What a stack frame is. */
 typedef enum {
   FRAME_RESUME = 0, ///< An alternative not yet tried: `pc` and `position`.
@@ -1193,6 +1202,7 @@ static int read_backward(const Backtrack * bt, size_t position,
  * Non-UTF mode reads bytes, which is what every other consuming
  * instruction does there.
  */
+GRX_NOINLINE
 static int span_is_script_run(Backtrack * bt, size_t from, size_t to) {
   GUNI_ScriptRun state;
   guni_script_run_begin(&state);
@@ -1233,6 +1243,7 @@ static int span_is_script_run(Backtrack * bt, size_t from, size_t to) {
  *   function asked to stop; `*out_fail` is set instead when it asked only
  *   for this path to fail.
  */
+GRX_NOINLINE
 static int fire_callout(Backtrack * bt, const GRX_Inst * inst,
     size_t position, int * out_fail) {
   const GRX_ProgramCallout * record
@@ -1906,16 +1917,15 @@ static int run(Backtrack * bt, uint32_t pc, size_t position, size_t floor,
  * top-level frame.
  *
  * From above, by the smallest stack this library claims: the 256 KB every
- * harness gets in the soak (testing.md section 12). The assertion-context
- * machinery costs about 864 bytes per nested run in the pinned GCC 16
- * build, and forward lookbehind adds a candidate-search frame. The budget
- * charges seven units per run and one per active candidate-search frame,
- * with 147 * 7 units available. Thus 128 default nested forward lookbehinds
- * plus the top-level run fit, while raised nesting stops before the test's
- * 128 KB allowance. Measurements peak at 130,511 bytes for forward behind,
- * 130,607 for mixed ahead/behind, and 129,551 for ahead alone.
- * tests/unit/test_stack.cpp measures both bounds because frame sizes change
- * with compiler and optimisation settings.
+ * harness gets in the soak (testing.md section 12). The budget charges seven
+ * units per run and one per active candidate-search frame, with 147 * 7 units
+ * available, so that 128 default nested forward lookbehinds plus the
+ * top-level run fit. A level costs what run(), evaluate_look() and run_path()
+ * keep on the stack between them; evaluate_look()'s state is in a LookFrame
+ * in the heap for that reason. At -O2 the deepest nesting measures about
+ * 104 KB with GCC 16.2 and 112 KB with clang 19.1, inside the 128 KB the
+ * tests allow. tests/unit/test_stack.cpp measures both bounds, because frame
+ * sizes change with compiler and optimisation settings.
  *
  * That the limits field bounds this at all is why nothing had hit it. The
  * field is not enough on its own, being the caller's to raise: raising it to
@@ -2767,12 +2777,55 @@ static int overlay_local_references(Backtrack * bt, uint32_t pc,
   return 1;
 }
 
-/** Evaluate one assertion, leaving continuation and undo ownership to its
- * caller. */
-static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
-    uint32_t * out_next, int retain_end, const size_t * entry_base,
-    int scheduled, int owned_ahead, size_t entry_owner, const size_t * entry,
-    size_t repeat_context, const PendingLook * binding) {
+/** How evaluate_look() is to treat the assertion. */
+#define LOOK_RETAIN_END 1u  ///< Keep the end the body reached.
+#define LOOK_OWNED_AHEAD 2u ///< A lookahead's result already owns it.
+
+/**
+ * What an assertion keeps while its body runs.
+ *
+ * In the heap rather than in evaluate_look()'s frame: that function is on the
+ * C stack once for every level of nesting, and these are what made its frame
+ * large.
+ */
+typedef struct {
+  size_t before_count;
+  size_t body_floor;
+  size_t * outer_keep_last;
+  size_t * keep_last;
+  const size_t * outer_context;
+  size_t outer_owner;
+  size_t outer_pending;
+  size_t outer_scope;
+  int outer_input_frozen;
+  int fresh;
+  int negative;
+  int choosing;
+  int root_arrival;
+  int local_references;
+  int entered_reference;
+  int atomic_continuation;
+  size_t before[]; ///< The slots as the assertion found them.
+} LookFrame;
+
+#define LOOK_FRAME_WORDS \
+  ((sizeof(LookFrame) + sizeof(size_t) - 1) / sizeof(size_t))
+
+static void look_frame_free(Backtrack * bt, LookFrame * f) {
+  capture_free(bt, f, LOOK_FRAME_WORDS + f->before_count);
+}
+
+/** Everything before the body runs. NULL on failure, with nothing held. */
+GRX_NOINLINE
+static LookFrame * look_begin(Backtrack * bt, uint32_t pc, size_t position,
+    unsigned how, const PendingLook * binding) {
+  // A pending entry brings the state it was recorded with; an assertion met
+  // on the path has none.
+  int owned_ahead = (how & LOOK_OWNED_AHEAD) != 0;
+  int scheduled = binding != NULL;
+  const size_t * entry_base = binding ? binding->base : NULL;
+  size_t entry_owner = binding ? binding->owner : GRX_NPOS;
+  const size_t * entry = binding ? binding->entry : NULL;
   int outer_input_frozen = bt->local_input_frozen;
   const GRX_Inst * inst = grx_program_at(bt->program, pc);
   int fresh = (inst->policy & GRX_POLICY_LOOK_FRESH) != 0 ||
@@ -2803,7 +2856,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       (bt->program->flags & GRX_PROGRAM_CAPTURE_COHORTS)) {
     for (uint32_t body = pc + 1; body < inst->y; body++) {
       if (!pending_step(bt)) {
-        return 0;
+        return NULL;
       }
       const GRX_Inst * part = grx_program_at(bt->program, body);
       if (part->op == GRX_OP_BACKREF) {
@@ -2822,7 +2875,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       }
     }
     if (bt->failure != GRX_OK) {
-      return 0;
+      return NULL;
     }
   }
   size_t before_count = bt->slot_count +
@@ -2832,21 +2885,23 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
   if (local_references) {
     if (local_count > SIZE_MAX - before_count) {
       bt->failure = GRX_ERR_OOM;
-      return 0;
+      return NULL;
     }
     before_count += local_count;
   }
   if (bt->program->flags & GRX_PROGRAM_OPEN_REFERENCES) {
     if (before_count > SIZE_MAX - 3) {
       bt->failure = GRX_ERR_OOM;
-      return 0;
+      return NULL;
     }
     before_count += 3;
   }
-  size_t * before = capture_alloc(bt, before_count);
-  if (!before) {
-    return 0;
+  LookFrame * f = capture_alloc(bt, LOOK_FRAME_WORDS + before_count);
+  if (!f) {
+    return NULL;
   }
+  size_t * before = f->before;
+  f->before_count = before_count;
   snapshot_spans(bt, before);
   if (bt->program->flags & GRX_PROGRAM_OPEN_REFERENCES) {
     before[before_count - 3] = bt->local_input_pc;
@@ -2970,8 +3025,8 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       bt->capture_context = outer_context;
       bt->active_capture_owner = outer_owner;
       bt->capture_owner_depth--;
-      capture_free(bt, before, before_count);
-      return 0;
+      look_frame_free(bt, f);
+      return NULL;
     }
     bt->capture_context = context;
   }
@@ -3000,10 +3055,6 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     bt->slots[bt->atomic_base_present] = GRX_NPOS;
   }
   size_t body_floor = bt->depth;
-  size_t end = 0;
-  size_t min = 0;
-  size_t max = 0;
-  int body_matched;
   size_t * outer_keep_last = bt->keep_last;
   size_t * keep_last = NULL;
   // Wanted whenever the *body* may fail and its writes are to
@@ -3022,8 +3073,8 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       }
       bt->active_capture_owner = outer_owner;
       bt->capture_owner_depth--;
-      capture_free(bt, before, before_count);
-      return 0;
+      look_frame_free(bt, f);
+      return NULL;
     }
     for (size_t i = 0; i < bt->captures; i++) {
       keep_last[i] = GRX_NPOS;
@@ -3034,21 +3085,49 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
   bt->local_input_pc = local_references ? pc + 1 : 0;
   bt->local_input_position = position;
   bt->local_input_activation = bt->cohort_activation;
-  if ((inst->mode == GRX_LOOK_BEHIND_POSITIVE ||
-          inst->mode == GRX_LOOK_BEHIND_NEGATIVE) &&
-      grx_program_look_span(bt->program, inst->x, &min, &max)) {
-    body_matched = look_behind_forward(bt, pc + 1, position, min, max,
-        (inst->flags & GRX_INST_LOOK_NEAREST) != 0 && !local_references,
-        (inst->flags & GRX_INST_LOOK_ROUND_BOUND) != 0,
-        (inst->flags & GRX_INST_LOOK_PERSIST_CAPTURES) != 0, before, fresh != 0,
-        bt->capture_context, &end);
-  }
-  else {
-    size_t outer_look_end = bt->look_end;
-    bt->look_end = GRX_NPOS;
-    body_matched = run(bt, pc + 1, position, body_floor, 0, &end);
-    bt->look_end = outer_look_end;
-  }
+  f->body_floor = body_floor;
+  f->outer_keep_last = outer_keep_last;
+  f->keep_last = keep_last;
+  f->outer_context = outer_context;
+  f->outer_owner = outer_owner;
+  f->outer_pending = outer_pending;
+  f->outer_scope = outer_scope;
+  f->outer_input_frozen = outer_input_frozen;
+  f->fresh = fresh;
+  f->negative = negative;
+  f->choosing = choosing;
+  f->root_arrival = root_arrival;
+  f->local_references = local_references;
+  f->entered_reference = entered_reference;
+  f->atomic_continuation = atomic_continuation;
+  return f;
+}
+
+/** Everything after the body has run. Releases `f`. */
+GRX_NOINLINE
+static int look_finish(Backtrack * bt, LookFrame * f, uint32_t pc,
+    size_t position, uint32_t * out_next, unsigned how, size_t repeat_context,
+    const PendingLook * binding, int body_matched) {
+  int retain_end = (how & LOOK_RETAIN_END) != 0;
+  const size_t * entry = binding ? binding->entry : NULL;
+  const GRX_Inst * inst = grx_program_at(bt->program, pc);
+  size_t * before = f->before;
+  size_t before_count = f->before_count;
+  size_t body_floor = f->body_floor;
+  size_t * outer_keep_last = f->outer_keep_last;
+  size_t * keep_last = f->keep_last;
+  const size_t * outer_context = f->outer_context;
+  size_t outer_owner = f->outer_owner;
+  size_t outer_pending = f->outer_pending;
+  size_t outer_scope = f->outer_scope;
+  int outer_input_frozen = f->outer_input_frozen;
+  int fresh = f->fresh;
+  int negative = f->negative;
+  int choosing = f->choosing;
+  int root_arrival = f->root_arrival;
+  int local_references = f->local_references;
+  int entered_reference = f->entered_reference;
+  int atomic_continuation = f->atomic_continuation;
   if (bt->program->flags & GRX_PROGRAM_OPEN_REFERENCES) {
     bt->local_input_frozen = outer_input_frozen;
     bt->local_input_pc = (uint32_t)before[before_count - 3];
@@ -3086,7 +3165,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     capture_free(bt, keep_last, bt->captures);
     bt->active_capture_owner = outer_owner;
     bt->capture_owner_depth--;
-    capture_free(bt, before, before_count);
+    look_frame_free(bt, f);
     return 0;
   }
   if (verb_escapes_assertion(bt, negative)) {
@@ -3094,7 +3173,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     capture_free(bt, keep_last, bt->captures);
     bt->active_capture_owner = outer_owner;
     bt->capture_owner_depth--;
-    capture_free(bt, before, before_count);
+    look_frame_free(bt, f);
     return 0;
   }
 
@@ -3109,7 +3188,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     capture_free(bt, keep_last, bt->captures);
     bt->active_capture_owner = outer_owner;
     bt->capture_owner_depth--;
-    capture_free(bt, before, before_count);
+    look_frame_free(bt, f);
     return 0;
   }
 
@@ -3117,7 +3196,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     capture_free(bt, keep_last, bt->captures);
     bt->active_capture_owner = outer_owner;
     bt->capture_owner_depth--;
-    capture_free(bt, before, before_count);
+    look_frame_free(bt, f);
     return 0;
   }
 
@@ -3173,7 +3252,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
             capture_free(bt, keep_last, bt->captures);
             bt->active_capture_owner = outer_owner;
             bt->capture_owner_depth--;
-            capture_free(bt, before, before_count);
+            look_frame_free(bt, f);
             return 0;
           }
           bt->stack[bt->depth - 1].kind = FRAME_ASSERTION_CAPTURE;
@@ -3187,7 +3266,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
               capture_free(bt, keep_last, bt->captures);
               bt->active_capture_owner = outer_owner;
               bt->capture_owner_depth--;
-              capture_free(bt, before, before_count);
+              look_frame_free(bt, f);
               return 0;
             }
             bt->slots[slot] = desired;
@@ -3244,7 +3323,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         if (i < bt->captures &&
@@ -3265,7 +3344,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         bt->slots[slot] = value;
@@ -3277,7 +3356,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         const GRX_Inst * part = grx_program_at(bt->program, body);
@@ -3299,7 +3378,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         bt->slots[slot] = value;
@@ -3314,7 +3393,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         bt->slots[slot] = value;
@@ -3340,7 +3419,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
           capture_free(bt, keep_last, bt->captures);
           bt->active_capture_owner = outer_owner;
           bt->capture_owner_depth--;
-          capture_free(bt, before, before_count);
+          look_frame_free(bt, f);
           return 0;
         }
         bt->slots[slot] = value;
@@ -3351,7 +3430,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     capture_free(bt, keep_last, bt->captures);
     bt->active_capture_owner = outer_owner;
     bt->capture_owner_depth--;
-    capture_free(bt, before, before_count);
+    look_frame_free(bt, f);
     return 0;
   }
   if ((inst->flags & GRX_INST_LOOK_PROVISIONAL_END) && bt->pending_end_slot &&
@@ -3360,7 +3439,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       capture_free(bt, keep_last, bt->captures);
       bt->active_capture_owner = outer_owner;
       bt->capture_owner_depth--;
-      capture_free(bt, before, before_count);
+      look_frame_free(bt, f);
       return 0;
     }
     bt->slots[bt->pending_end_slot] = 1;
@@ -3376,7 +3455,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
         capture_free(bt, keep_last, bt->captures);
         bt->active_capture_owner = outer_owner;
         bt->capture_owner_depth--;
-        capture_free(bt, before, before_count);
+        look_frame_free(bt, f);
         return 0;
       }
       bt->slots[marker] = bt->slots[1];
@@ -3395,7 +3474,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
         capture_free(bt, keep_last, bt->captures);
         bt->active_capture_owner = outer_owner;
         bt->capture_owner_depth--;
-        capture_free(bt, before, before_count);
+        look_frame_free(bt, f);
         return 0;
       }
       int prior_repeat = (inst->mode == GRX_LOOK_BEHIND_POSITIVE) &&
@@ -3425,7 +3504,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
       capture_free(bt, keep_last, bt->captures);
       bt->active_capture_owner = outer_owner;
       bt->capture_owner_depth--;
-      capture_free(bt, before, before_count);
+      look_frame_free(bt, f);
       return 0;
     }
     bt->slots[bt->end_origin_slot] = origin;
@@ -3435,7 +3514,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
         capture_free(bt, keep_last, bt->captures);
         bt->active_capture_owner = outer_owner;
         bt->capture_owner_depth--;
-        capture_free(bt, before, before_count);
+        look_frame_free(bt, f);
         return 0;
       }
       bt->slots[bt->forward_scope_slot] = 1;
@@ -3444,7 +3523,7 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
   capture_free(bt, keep_last, bt->captures);
   bt->active_capture_owner = outer_owner;
   bt->capture_owner_depth--;
-  capture_free(bt, before, before_count);
+  look_frame_free(bt, f);
 
   // `y` when the condition held and `y + 1` when it did not; both are
   // jumps, so the branches stay in source order. For everything else
@@ -3452,6 +3531,39 @@ static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
   *out_next = choosing && body_matched == negative ? inst->y + 1 : inst->y;
   return atomic_report_project(bt, local_references || entered_reference) &&
       cohort_record(bt, pc, position);
+}
+
+/** Evaluate one assertion, leaving continuation and undo ownership to its
+ * caller. */
+static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
+    uint32_t * out_next, unsigned how, size_t repeat_context,
+    const PendingLook * binding) {
+  LookFrame * f = look_begin(bt, pc, position, how, binding);
+  if (!f) {
+    return 0;
+  }
+  const GRX_Inst * inst = grx_program_at(bt->program, pc);
+  size_t end = 0;
+  size_t min = 0;
+  size_t max = 0;
+  int body_matched;
+  if ((inst->mode == GRX_LOOK_BEHIND_POSITIVE ||
+          inst->mode == GRX_LOOK_BEHIND_NEGATIVE) &&
+      grx_program_look_span(bt->program, inst->x, &min, &max)) {
+    body_matched = look_behind_forward(bt, pc + 1, position, min, max,
+        (inst->flags & GRX_INST_LOOK_NEAREST) != 0 && !f->local_references,
+        (inst->flags & GRX_INST_LOOK_ROUND_BOUND) != 0,
+        (inst->flags & GRX_INST_LOOK_PERSIST_CAPTURES) != 0, f->before,
+        f->fresh != 0, bt->capture_context, &end);
+  }
+  else {
+    size_t outer_look_end = bt->look_end;
+    bt->look_end = GRX_NPOS;
+    body_matched = run(bt, pc + 1, position, f->body_floor, 0, &end);
+    bt->look_end = outer_look_end;
+  }
+  return look_finish(bt, f, pc, position, out_next, how, repeat_context,
+      binding, body_matched);
 }
 
 /** Whether a pending record needs this frontier, before allocating scratch. */
@@ -3599,8 +3711,8 @@ static int check_pending_owned(
     bt->cohort_activation = next->sequence;
     bt->cohort_scope = next->cohort_branch;
     if (!evaluate_look(bt, next->pc, next->position, &after,
-            combining || next->repeat_later, next->base, 1,
-            has_ahead_result(bt, next->previous), next->owner, next->entry,
+            (combining || next->repeat_later ? LOOK_RETAIN_END : 0u) |
+                (has_ahead_result(bt, next->previous) ? LOOK_OWNED_AHEAD : 0u),
             next->repeat_context, next)) {
       capture_free(bt, continuation, bt->slot_count);
       return 0;
@@ -6316,8 +6428,9 @@ static int run_path(Backtrack * bt, uint32_t pc, size_t position, size_t floor,
         bt->cohort_scope = cohort_branch_at(bt);
         if (staged && !advance_generation(bt, &bt->pending_sequence))
           return 0;
-        if (!evaluate_look(bt, pc, position, &pc, repeat_later, NULL, 0,
-                has_ahead_result(bt, bt->pending), GRX_NPOS, NULL,
+        if (!evaluate_look(bt, pc, position, &pc,
+                (repeat_later ? LOOK_RETAIN_END : 0u) |
+                    (has_ahead_result(bt, bt->pending) ? LOOK_OWNED_AHEAD : 0u),
                 repeat_context, NULL)) {
           if (bt->failure != GRX_OK || bt->verb_stop != VERB_NONE) {
             return 0;
