@@ -26,6 +26,16 @@
 namespace grxtest {
 
 /**
+ * Whether memcheck is running this process. RUNNING_ON_VALGRIND needs
+ * valgrind/valgrind.h, which is not a build dependency here; the preload
+ * library's name in the environment is the usual substitute.
+ */
+inline bool under_valgrind() {
+  const char * preload = std::getenv("LD_PRELOAD");
+  return preload != nullptr && std::strstr(preload, "vgpreload") != nullptr;
+}
+
+/**
  * Directory holding the checked-in fixtures. The Makefile bakes in
  * GRX_TEST_DATA so the binaries can run from the build tree; the environment
  * variable wins when it is set, and there is a relative fallback for a manual

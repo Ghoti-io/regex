@@ -150,28 +150,23 @@ constexpr size_t kHarnessBudget = 128u * 1024u;
 #endif
 
 /**
- * Whether Valgrind is underneath, without needing its headers.
+ * Whether the high-water mark can be taken in this run.
  *
- * Memcheck is the other tool that cannot watch this: writing below the stack
+ * Not under AddressSanitizer, and not under Memcheck: writing below the stack
  * pointer on purpose is what the measurement *is*, and memcheck reports it
  * as an invalid write, which `make test-valgrind` runs with
- * --error-exitcode=1 and would fail on. RUNNING_ON_VALGRIND would be the
- * proper way to ask and needs valgrind/valgrind.h, which is not a build
- * dependency this library has; the preload library's name in the environment
- * is the usual substitute and costs nothing.
+ * --error-exitcode=1 and would fail on. Skipping also keeps that run quick:
+ * the sweeps paint a megabyte per measurement and there are some fifty of
+ * them.
  *
- * Skipping also keeps `make test-valgrind` quick. The sweeps paint a
- * megabyte per measurement and there are some fifty of them, which memcheck
- * turns into half a minute of shadow-memory traffic that proves nothing it
- * has not already checked in the ordinary build.
+ * Not in an unoptimised build either (`make coverage`, which sets
+ * GRX_STACK_UNMEASURABLE): its frames are not the frames of any shipped
+ * library.
  */
-bool under_valgrind() {
-  const char * preload = std::getenv("LD_PRELOAD");
-  return preload != nullptr && std::strstr(preload, "vgpreload") != nullptr;
+bool stack_measurable() {
+  return !GRX_STACK_ASAN && !grxtest::under_valgrind()
+      && !std::getenv("GRX_STACK_UNMEASURABLE");
 }
-
-/** Whether the high-water mark can be taken in this run. */
-bool stack_measurable() { return !GRX_STACK_ASAN && !under_valgrind(); }
 
 /** A measurement, or the reason there is not one. */
 struct Measurement {
@@ -187,7 +182,7 @@ struct Measurement {
   do {                                                                         \
     if (!stack_measurable()) {                                                 \
       GTEST_SKIP() << "the stack high-water mark cannot be read under "        \
-                      "AddressSanitizer or Valgrind; see stack_measurable()";  \
+                      "AddressSanitizer, Valgrind or -O0; see stack_measurable()";  \
     }                                                                          \
   } while (0)
 

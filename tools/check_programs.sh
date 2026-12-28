@@ -66,7 +66,10 @@ fi
 # ASan insists on being the first library loaded, and a desktop session may
 # have put something else there for its own reasons. Same treatment as
 # test-asan gives it: put the runtime back in front of whatever was set.
-if [ -n "${LD_PRELOAD:-}" ]; then
+# "none" is a compiler that links the runtime into each program (clang).
+if [ "$RUNTIME" = none ]; then
+  PRELOAD="${LD_PRELOAD:-}"
+elif [ -n "${LD_PRELOAD:-}" ]; then
   PRELOAD="$RUNTIME:$LD_PRELOAD"
 else
   PRELOAD="$RUNTIME"

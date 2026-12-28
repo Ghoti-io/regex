@@ -1653,7 +1653,10 @@ TEST_F(VimNfa, IteratingOverALongSubjectDoesNotReadItAgainForEveryMatch) {
       std::chrono::steady_clock::now() - begin).count();
   EXPECT_EQ(nfa, vimMatchCount(GRX_SYNTAX_VIM_BACKTRACK, "\\w\\+", subject));
   EXPECT_GT(nfa, 150000u);
-  EXPECT_LT(seconds, 5.0);
+  // Instrumented time says nothing about the loop; see documentation/testing.md.
+  if (!grxtest::under_valgrind()) {
+    EXPECT_LT(seconds, 5.0);
+  }
 }
 
 TEST_F(VimNfa, ALiteralIsFoundWithoutRunningAThreadAtEveryPosition) {
