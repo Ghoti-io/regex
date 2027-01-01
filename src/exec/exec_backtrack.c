@@ -72,6 +72,15 @@
 #define GRX_NOINLINE
 #endif
 
+/** Gives a function no frame of its own, on the recursive path. */
+#if defined(__GNUC__) || defined(__clang__)
+#define GRX_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define GRX_ALWAYS_INLINE __forceinline
+#else
+#define GRX_ALWAYS_INLINE inline
+#endif
+
 /** What a stack frame is. */
 typedef enum {
   FRAME_RESUME = 0, ///< An alternative not yet tried: `pc` and `position`.
@@ -2125,7 +2134,8 @@ static int pending_set_state(
 }
 
 /** One body run; deferred continuations stay in its interpreter loop. */
-static int run_body(Backtrack * bt, uint32_t pc, size_t position, size_t floor,
+static GRX_ALWAYS_INLINE int run_body(Backtrack * bt, uint32_t pc,
+    size_t position, size_t floor,
     int toplevel, size_t * out_end);
 static int run_path(Backtrack * bt, uint32_t pc, size_t position, size_t floor,
     int toplevel, size_t * out_end);
@@ -2352,6 +2362,52 @@ static int return_from_call(
   return 1;
 }
 
+/** How evaluate_look() is to treat the assertion. */
+#define LOOK_RETAIN_END 1u  ///< Keep the end the body reached.
+#define LOOK_OWNED_AHEAD 2u ///< A lookahead's result already owns it.
+
+/**
+ * What an assertion keeps while its body runs.
+ *
+ * In the heap rather than in evaluate_look()'s frame: that function is on the
+ * C stack once for every level of nesting, and these are what made its frame
+ * large.
+ */
+typedef struct {
+  // What the caller asked, so that neither evaluate_look() nor what it calls
+  // has to carry it across the body.
+  uint32_t pc;
+  uint32_t * out_next;
+  size_t position;
+  size_t repeat_context;
+  const PendingLook * binding;
+  unsigned how;
+  // The body's length bounds, for a lookbehind that runs forwards.
+  int behind;
+  size_t min;
+  size_t max;
+  size_t before_count;
+  size_t body_floor;
+  size_t * outer_keep_last;
+  size_t * keep_last;
+  const size_t * outer_context;
+  size_t outer_owner;
+  size_t outer_pending;
+  size_t outer_scope;
+  int outer_input_frozen;
+  int fresh;
+  int negative;
+  int choosing;
+  int root_arrival;
+  int local_references;
+  int entered_reference;
+  int atomic_continuation;
+  size_t before[]; ///< The slots as the assertion found them.
+} LookFrame;
+
+#define LOOK_FRAME_WORDS \
+  ((sizeof(LookFrame) + sizeof(size_t) - 1) / sizeof(size_t))
+
 /**
  * Run a lookbehind's body forwards, from every start its length allows.
  *
@@ -2376,11 +2432,9 @@ static int return_from_call(
  * and skipping the arithmetic is what keeps the loop off the subject.
  *
  * @param bt The run.
- * @param body The body's first instruction.
- * @param position Where the assertion stands, and where the body must end.
- * @param min The body's shortest match, in bytes.
- * @param max Its longest.
- * @param before The captures as they were, restored before each candidate.
+ * @param f The assertion: where it stands, which is where the body must end,
+ *   the body's shortest and longest match in bytes, and the captures as they
+ *   were, restored before each candidate.
  * @param out_end Receives where the body ended.
  * @return Non-zero when some start matched.
  */
@@ -2398,10 +2452,20 @@ static void scalar_activation_free(
   }
 }
 
-static int look_behind_forward(Backtrack * bt, uint32_t body, size_t position,
-    size_t min, size_t max, int nearest, int round_bound, int persist,
-    const size_t * before, int fresh, const size_t * context,
-    size_t * out_end) {
+static int look_behind_forward(
+    Backtrack * bt, const LookFrame * f, size_t * out_end) {
+  const GRX_Inst * look = grx_program_at(bt->program, f->pc);
+  uint32_t body = f->pc + 1;
+  size_t position = f->position;
+  size_t min = f->min;
+  size_t max = f->max;
+  int nearest =
+      (look->flags & GRX_INST_LOOK_NEAREST) != 0 && !f->local_references;
+  int round_bound = (look->flags & GRX_INST_LOOK_ROUND_BOUND) != 0;
+  int persist = (look->flags & GRX_INST_LOOK_PERSIST_CAPTURES) != 0;
+  const size_t * before = f->before;
+  int fresh = f->fresh != 0;
+  const size_t * context = bt->capture_context;
   size_t available = position - bt->window_start;
   size_t reach = max < available ? max : available;
   if (round_bound && (bt->program->flags & GRX_PROGRAM_UTF)) {
@@ -2777,40 +2841,6 @@ static int overlay_local_references(Backtrack * bt, uint32_t pc,
   return 1;
 }
 
-/** How evaluate_look() is to treat the assertion. */
-#define LOOK_RETAIN_END 1u  ///< Keep the end the body reached.
-#define LOOK_OWNED_AHEAD 2u ///< A lookahead's result already owns it.
-
-/**
- * What an assertion keeps while its body runs.
- *
- * In the heap rather than in evaluate_look()'s frame: that function is on the
- * C stack once for every level of nesting, and these are what made its frame
- * large.
- */
-typedef struct {
-  size_t before_count;
-  size_t body_floor;
-  size_t * outer_keep_last;
-  size_t * keep_last;
-  const size_t * outer_context;
-  size_t outer_owner;
-  size_t outer_pending;
-  size_t outer_scope;
-  int outer_input_frozen;
-  int fresh;
-  int negative;
-  int choosing;
-  int root_arrival;
-  int local_references;
-  int entered_reference;
-  int atomic_continuation;
-  size_t before[]; ///< The slots as the assertion found them.
-} LookFrame;
-
-#define LOOK_FRAME_WORDS \
-  ((sizeof(LookFrame) + sizeof(size_t) - 1) / sizeof(size_t))
-
 static void look_frame_free(Backtrack * bt, LookFrame * f) {
   capture_free(bt, f, LOOK_FRAME_WORDS + f->before_count);
 }
@@ -2818,7 +2848,8 @@ static void look_frame_free(Backtrack * bt, LookFrame * f) {
 /** Everything before the body runs. NULL on failure, with nothing held. */
 GRX_NOINLINE
 static LookFrame * look_begin(Backtrack * bt, uint32_t pc, size_t position,
-    unsigned how, const PendingLook * binding) {
+    uint32_t * out_next, unsigned how, size_t repeat_context,
+    const PendingLook * binding) {
   // A pending entry brings the state it was recorded with; an assertion met
   // on the path has none.
   int owned_ahead = (how & LOOK_OWNED_AHEAD) != 0;
@@ -3085,6 +3116,17 @@ static LookFrame * look_begin(Backtrack * bt, uint32_t pc, size_t position,
   bt->local_input_pc = local_references ? pc + 1 : 0;
   bt->local_input_position = position;
   bt->local_input_activation = bt->cohort_activation;
+  f->pc = pc;
+  f->out_next = out_next;
+  f->position = position;
+  f->repeat_context = repeat_context;
+  f->binding = binding;
+  f->how = how;
+  f->min = 0;
+  f->max = 0;
+  f->behind = (inst->mode == GRX_LOOK_BEHIND_POSITIVE ||
+                  inst->mode == GRX_LOOK_BEHIND_NEGATIVE) &&
+      grx_program_look_span(bt->program, inst->x, &f->min, &f->max);
   f->body_floor = body_floor;
   f->outer_keep_last = outer_keep_last;
   f->keep_last = keep_last;
@@ -3105,9 +3147,13 @@ static LookFrame * look_begin(Backtrack * bt, uint32_t pc, size_t position,
 
 /** Everything after the body has run. Releases `f`. */
 GRX_NOINLINE
-static int look_finish(Backtrack * bt, LookFrame * f, uint32_t pc,
-    size_t position, uint32_t * out_next, unsigned how, size_t repeat_context,
-    const PendingLook * binding, int body_matched) {
+static int look_finish(Backtrack * bt, LookFrame * f, int body_matched) {
+  uint32_t pc = f->pc;
+  size_t position = f->position;
+  uint32_t * out_next = f->out_next;
+  unsigned how = f->how;
+  size_t repeat_context = f->repeat_context;
+  const PendingLook * binding = f->binding;
   int retain_end = (how & LOOK_RETAIN_END) != 0;
   const size_t * entry = binding ? binding->entry : NULL;
   const GRX_Inst * inst = grx_program_at(bt->program, pc);
@@ -3538,32 +3584,23 @@ static int look_finish(Backtrack * bt, LookFrame * f, uint32_t pc,
 static int evaluate_look(Backtrack * bt, uint32_t pc, size_t position,
     uint32_t * out_next, unsigned how, size_t repeat_context,
     const PendingLook * binding) {
-  LookFrame * f = look_begin(bt, pc, position, how, binding);
+  LookFrame * f = look_begin(
+      bt, pc, position, out_next, how, repeat_context, binding);
   if (!f) {
     return 0;
   }
-  const GRX_Inst * inst = grx_program_at(bt->program, pc);
   size_t end = 0;
-  size_t min = 0;
-  size_t max = 0;
   int body_matched;
-  if ((inst->mode == GRX_LOOK_BEHIND_POSITIVE ||
-          inst->mode == GRX_LOOK_BEHIND_NEGATIVE) &&
-      grx_program_look_span(bt->program, inst->x, &min, &max)) {
-    body_matched = look_behind_forward(bt, pc + 1, position, min, max,
-        (inst->flags & GRX_INST_LOOK_NEAREST) != 0 && !f->local_references,
-        (inst->flags & GRX_INST_LOOK_ROUND_BOUND) != 0,
-        (inst->flags & GRX_INST_LOOK_PERSIST_CAPTURES) != 0, f->before,
-        f->fresh != 0, bt->capture_context, &end);
+  if (f->behind) {
+    body_matched = look_behind_forward(bt, f, &end);
   }
   else {
     size_t outer_look_end = bt->look_end;
     bt->look_end = GRX_NPOS;
-    body_matched = run(bt, pc + 1, position, f->body_floor, 0, &end);
+    body_matched = run(bt, f->pc + 1, f->position, f->body_floor, 0, &end);
     bt->look_end = outer_look_end;
   }
-  return look_finish(bt, f, pc, position, out_next, how, repeat_context,
-      binding, body_matched);
+  return look_finish(bt, f, body_matched);
 }
 
 /** Whether a pending record needs this frontier, before allocating scratch. */
@@ -4819,7 +4856,8 @@ static int atomic_entry_allowed(Backtrack * bt, uint32_t pc, size_t position) {
   return 1;
 }
 
-static int run_body(Backtrack * bt, uint32_t pc, size_t position, size_t floor,
+static GRX_ALWAYS_INLINE int run_body(Backtrack * bt, uint32_t pc,
+    size_t position, size_t floor,
     int toplevel, size_t * out_end) {
   if (bt->candidate_body == pc && !toplevel && !bt->request->scalar_query &&
       !bt->discovery_depth)

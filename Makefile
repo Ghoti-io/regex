@@ -307,6 +307,14 @@ endif
 CFLAGS += -D_FILE_OFFSET_BITS=64
 CXXFLAGS += -D_FILE_OFFSET_BITS=64
 
+# The s390x ABI gives every frame a 160-byte register save area, which the
+# matcher pays at each level of assertion nesting and which alone put it over
+# its stack budget. A packed stack keeps only what is used, and calls to and
+# from code built without it are unaffected while no back chain is read.
+ifneq ($(findstring s390x,$(shell $(CC) -dumpmachine)),)
+CFLAGS += -mpacked-stack
+endif
+
 LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGRX_BUILD $(EXTRA_CFLAGS)
 LDFLAGS := -L /usr/lib -lstdc++ -lm $(EXTRA_LDFLAGS)
 ifdef PREFIX
