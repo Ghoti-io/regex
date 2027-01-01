@@ -42,7 +42,7 @@ def deadline():
 
 
 def ask(inputs, script, input_variable, output_variable,
-        process_timeout=5, timeout=None):
+        process_timeout=60, timeout=None):
     if timeout is None:
         timeout = deadline()
     if not inputs:
