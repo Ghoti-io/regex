@@ -50,7 +50,7 @@ size_t replay(
         (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_FALSE(bytes.empty());
     // Named before it is run: an abort takes the trace with it.
-    printf("  %s\n", path.c_str());
+    printf("  %s\n", path.string().c_str());
     fflush(stdout);
     harness(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
   }

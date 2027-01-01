@@ -750,7 +750,11 @@ TEST(Parse, TheFuzzCampaignAsksAboutEveryBuiltDialect) {
   // cleared because `fuzz_pick_syntax()` honours GRX_FUZZ_SYNTAX and caches
   // its answer: a campaign's own environment leaking into `make test` would
   // otherwise turn this into an assertion about one pinned dialect.
+#ifdef _WIN32
+  _putenv_s("GRX_FUZZ_SYNTAX", ""); // an empty value removes it
+#else
   unsetenv("GRX_FUZZ_SYNTAX");
+#endif
   EXPECT_EQ(fuzz_pick_syntax(0), kBuiltSyntaxes[0]);
   EXPECT_EQ(fuzz_pick_syntax((uint32_t)kBuiltSyntaxCount - 1),
       kBuiltSyntaxes[kBuiltSyntaxCount - 1]);
