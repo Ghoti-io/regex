@@ -599,7 +599,8 @@ TEST(OutOfMemory, DeferredVimAssertionSnapshotsUnwindEveryAllocationFailure) {
     ASSERT_EQ(counter.live(), 0);
     if (row.pressure) {
       grxtest::FailingAllocator limited(0);
-      EXPECT_EQ(run(limited.get(), row.pressure), GRX_ERR_LIMIT);
+      // The budgets are for eight-byte words; see test_exec.cpp.
+      EXPECT_EQ(run(limited.get(), row.pressure * sizeof(size_t) / 8), GRX_ERR_LIMIT);
       EXPECT_EQ(limited.live(), 0);
     }
     for (long n = 1; n <= counter.requested(); n++) {

@@ -748,7 +748,9 @@ TEST(Pike, TheThreadListAndTheClosureStackGrowAgainstTheMemoryLimit) {
 
     GRX_Limits limits;
     grx_limits_default(&limits);
-    limits.max_match_memory = test.tight;
+    // The budgets are for eight-byte words; the simulation's records are
+    // about half as large with four-byte ones.
+    limits.max_match_memory = test.tight * sizeof(size_t) / 8;
     int matched = 0;
     EXPECT_EQ(grx_regex_search(regex.get(), subject, sizeof(subject) - 1, 0,
                   GRX_ENGINE_PIKE, &limits, nullptr, &matched),

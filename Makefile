@@ -301,6 +301,12 @@ ifeq ($(OS_NAME), Windows)
 CFLAGS += -DGRX_STATIC
 CXXFLAGS += -DGRX_STATIC
 endif
+# Large files on a 32-bit build: without this glibc's off_t and ino_t are 32
+# bits wide, and readdir() fails with EOVERFLOW on a directory whose entries
+# carry 64-bit cookies. On a 64-bit build it changes nothing.
+CFLAGS += -D_FILE_OFFSET_BITS=64
+CXXFLAGS += -D_FILE_OFFSET_BITS=64
+
 LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGRX_BUILD $(EXTRA_CFLAGS)
 LDFLAGS := -L /usr/lib -lstdc++ -lm $(EXTRA_LDFLAGS)
 ifdef PREFIX

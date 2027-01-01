@@ -884,8 +884,10 @@ TEST(Limits, APatternsOwnLimitIsAppliedAndNotMerelyParsed) {
   // that allocation would never reach it. A class is a choice of code points
   // and leaves nothing to require.
   std::string big(4000, 'a');
-  EXPECT_EQ(ask("(a|b)*[cq]", big).result, GRX_OK);
-  Asked heap = ask("(*LIMIT_HEAP=1)(a|b)*[cq]", big);
+  EXPECT_EQ(ask("((((a?)*)*)*)*[cq]", big).result, GRX_OK);
+  // Nested repeats, so that the thread lists pass a kibibyte with four-byte
+  // words too.
+  Asked heap = ask("(*LIMIT_HEAP=1)((((a?)*)*)*)*[cq]", big);
   EXPECT_EQ(heap.result, GRX_ERR_LIMIT);
   EXPECT_EQ(heap.diag, GRX_DIAG_LIMIT_MATCH_MEMORY);
 }
@@ -954,7 +956,10 @@ TEST(Limits, ALimitDirectiveTooLargeToHoldIsMalformedRatherThanClamped) {
 
   // A value this library *can* hold is accepted, so the row above is a
   // ceiling and not a refusal of every large number.
-  EXPECT_EQ(ask("(*LIMIT_MATCH=4294967296)abc", "abc").matched, 1);
+  // The ceiling is size_t's, so where that is 32 bits the value stays in it.
+  const char * large = sizeof(size_t) == 8 ? "(*LIMIT_MATCH=4294967296)abc"
+                                           : "(*LIMIT_MATCH=4294967294)abc";
+  EXPECT_EQ(ask(large, "abc").matched, 1);
 }
 
 
